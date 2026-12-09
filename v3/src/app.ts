@@ -1,0 +1,65 @@
+import path from "node:path";
+import type { AppConfig } from "./config";
+import { resolvePath, resolveSocket } from "./config";
+import type { ChatAdapter } from "./adapter/types";
+import { MilkyAdapter } from "./adapter/milky";
+import { CommandRegistry } from "./commands/types";
+import { helpCommand } from "./commands/help";
+import { busCommand, catCommand, memeCommand, pingCommand, resetCommand, weatherCommand } from "./commands/builtin";
+import { MemeStore } from "./features/meme";
+import { Router } from "./router/router";
+import { renderLinkCard } from "./router/cards";
+import { YomiBackend } from "./ai/yomi";
+import type { AiBackend } from "./ai/types";
+import { setBrowserEnabled } from "./features/browser";
+
+export function createAdapter(cfg: AppConfig): ChatAdapter {
+  // 以后要接 OneBot11 / QQ 官方 API，在这里加分支即可
+  switch (cfg.qq.adapter) {
+    case "milky":
+      return new MilkyAdapter({ baseUrl: cfg.qq.milky.base_url, accessToken: cfg.qq.milky.access_token || undefined });
+    default:
+      throw new Error(`不支持的 QQ 适配器: ${cfg.qq.adapter}`);
+  }
+}
+
+export function createAi(cfg: AppConfig): AiBackend | undefined {
+  if (!cfg.ai.enabled) return undefined;
+  const yomiConfig = resolvePath(cfg.ai.yomi.config, cfg.baseDir);
+  const dataDir = path.dirname(yomiConfig);
+  return new YomiBackend({
+    bin: cfg.ai.yomi.bin.includes("/") ? resolvePath(cfg.ai.yomi.bin, cfg.baseDir) : cfg.ai.yomi.bin,
+    config: yomiConfig,
+    socket: resolveSocket(cfg.ai.yomi.socket),
+    dataDir,
+    workDir: path.join(dataDir, "workspace-meowsev"),
+    mapFile: path.join(resolvePath(cfg.storage.data_dir, cfg.baseDir), "yomi-sessions.json"),
+  });
+}
+
+export function createCommands(memes: () => MemeStore): CommandRegistry {
+  return new CommandRegistry()
+    .register(helpCommand)
+    .register(weatherCommand)
+    .register(busCommand)
+    .register(catCommand)
+    .register(memeCommand(memes))
+    .register(pingCommand)
+    .register(resetCommand);
+}
+
+export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(cfg), ai: AiBackend | undefined = createAi(cfg)) {
+  setBrowserEnabled(cfg.features.use_browser);
+  const dataDir = resolvePath(cfg.storage.data_dir, cfg.baseDir);
+  const store = new MemeStore(resolvePath(cfg.features.meme_config, cfg.baseDir), resolvePath(cfg.features.meme_dir, cfg.baseDir));
+  const memes = () => store;
+  const router = new Router({
+    config: cfg,
+    adapter,
+    commands: createCommands(memes),
+    ai,
+    memes,
+    renderCard: (ref) => renderLinkCard(ref, { shotsDir: path.join(dataDir, "shots"), useBrowser: cfg.features.use_browser }),
+  });
+  return { adapter, ai, router };
+}
