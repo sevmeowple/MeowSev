@@ -1,0 +1,184 @@
+import type { ChatAdapter, InboundMessage, OutSegment } from "../adapter/types";
+import type { AppConfig } from "../config";
+import type { AiBackend } from "../ai/types";
+import { sessionKey } from "../ai/types";
+import { ChatHistory } from "../ai/history";
+import { buildTurnText, extractMemeMarkers, stripMarkdown } from "../ai/prompt";
+import { CommandRegistry, type CommandContext } from "../commands/types";
+import { parseCommand } from "./parse";
+import { extractLinks, type LinkRef } from "./links";
+import { logger } from "../log";
+import type { MemeStore } from "../features/meme";
+
+const log = logger("router");
+
+export interface RouterDeps {
+  config: AppConfig;
+  adapter: Pick<ChatAdapter, "send" | "selfId">;
+  commands: CommandRegistry;
+  ai?: AiBackend;
+  memes?: () => MemeStore;
+  renderCard?: (ref: LinkRef) => Promise<OutSegment[] | null>;
+  now?: () => number;
+}
+
+export type RouteDecision =
+  | { kind: "ignore" }
+  | { kind: "command"; name: string; args: string[]; argText: string }
+  | { kind: "ai"; content: string }
+  | { kind: "none" };
+
+/**
+ * 预路由（纯函数，便于测试）：
+ * 1. 「喵喵 <已注册命令>」→ 命令
+ * 2. 「喵喵 <其他>」/ 只发「喵喵」→ AI
+ * 3. @机器人 / 回复机器人 / 私聊 → AI
+ * 4. 其他 → 不回复（只记录到群聊历史）
+ */
+export function decide(msg: InboundMessage, cfg: AppConfig, commands: CommandRegistry, hasLinks: boolean): RouteDecision {
+  if (cfg.bot.blocked_users.includes(msg.userId)) return { kind: "ignore" };
+  if (msg.scene === "group" && cfg.bot.allowed_groups.length && !cfg.bot.allowed_groups.includes(msg.chatId)) {
+    return { kind: "ignore" };
+  }
+  const cmd = parseCommand(msg.text, cfg.bot.command_prefixes);
+  if (cmd) {
+    if (cmd.name && commands.get(cmd.name)) {
+      const argText = cmd.rest.slice(cmd.rest.split(/\s+/)[0].length).trim();
+      return { kind: "command", name: cmd.name, args: cmd.args, argText };
+    }
+    return { kind: "ai", content: cmd.rest || cmd.prefix };
+  }
+  if (msg.mentionsSelf) return { kind: "ai", content: msg.text };
+  if (msg.scene === "private" && cfg.bot.private_chat && !hasLinks) return { kind: "ai", content: msg.text };
+  return { kind: "none" };
+}
+
+export class Router {
+  readonly history = new ChatHistory(60);
+  private cardSeen = new Map<string, number>();
+  private lastAi = new Map<string, number>();
+
+  constructor(private deps: RouterDeps) {}
+
+  private now() {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  private async reply(msg: InboundMessage, segments: OutSegment[] | string, quote = true) {
+    const segs: OutSegment[] = typeof segments === "string" ? [{ type: "text", text: segments }] : segments;
+    const withQuote: OutSegment[] = quote && msg.scene === "group" ? [{ type: "reply", messageId: msg.messageId }, ...segs] : segs;
+    await this.deps.adapter.send({ scene: msg.scene, chatId: msg.chatId }, withQuote);
+  }
+
+  async handle(msg: InboundMessage): Promise<RouteDecision> {
+    const cfg = this.deps.config;
+    const key = sessionKey(msg);
+    const links = this.linksToCard(msg);
+    const decision = decide(msg, cfg, this.deps.commands, links.length > 0);
+    if (decision.kind === "ignore") return decision;
+    // 命令（喵喵 help 之类）对聊天上下文没有帮助，不记入群聊历史
+    if (decision.kind !== "command") this.history.pushMessage(key, msg);
+
+    const tasks: Promise<unknown>[] = links.map((ref) => this.sendCard(msg, ref));
+    if (decision.kind === "command") tasks.push(this.runCommand(msg, decision));
+    else if (decision.kind === "ai") tasks.push(this.runAi(msg, decision.content));
+    await Promise.allSettled(tasks);
+    return decision;
+  }
+
+  /** 需要出卡片的链接（同群同链接在 dedupe_secs 内只出一次，一条消息最多 3 张） */
+  private linksToCard(msg: InboundMessage): LinkRef[] {
+    const cfg = this.deps.config;
+    if (!this.deps.renderCard) return [];
+    const refs = extractLinks(msg.text, msg.cardPayloads).filter(
+      (r) => (r.kind === "bilibili" && cfg.links.bilibili) || (r.kind === "xhh" && cfg.links.xiaoheihe),
+    );
+    const out: LinkRef[] = [];
+    const now = this.now();
+    for (const r of refs) {
+      const k = `${msg.scene}:${msg.chatId}:${r.kind}:${r.id}`;
+      const seen = this.cardSeen.get(k);
+      if (seen && now - seen < cfg.links.dedupe_secs * 1000) continue;
+      this.cardSeen.set(k, now);
+      out.push(r);
+      if (out.length >= 3) break;
+    }
+    if (this.cardSeen.size > 5000) {
+      for (const [k, t] of this.cardSeen) if (now - t > cfg.links.dedupe_secs * 1000) this.cardSeen.delete(k);
+    }
+    return out;
+  }
+
+  private async sendCard(msg: InboundMessage, ref: LinkRef) {
+    const segs = await this.deps.renderCard!(ref);
+    if (segs?.length) await this.reply(msg, segs, false);
+  }
+
+  private async runCommand(msg: InboundMessage, d: Extract<RouteDecision, { kind: "command" }>) {
+    const cmd = this.deps.commands.get(d.name)!;
+    const ctx: CommandContext = {
+      msg,
+      args: d.args,
+      argText: d.argText,
+      config: this.deps.config,
+      isAdmin: this.deps.config.bot.admins.includes(msg.userId),
+      reply: (s) => this.reply(msg, s),
+      services: {
+        listCommands: () => this.deps.commands.all(),
+        resetAiSession: async (m) => {
+          this.history.clear(sessionKey(m));
+          return (await this.deps.ai?.reset(sessionKey(m))) ?? false;
+        },
+      },
+    };
+    try {
+      log.info(`命令 ${d.name} <- ${msg.userName}(${msg.userId}) @ ${msg.scene}:${msg.chatId}`);
+      await cmd.run(ctx);
+    } catch (e) {
+      log.error(`命令 ${d.name} 出错`, e);
+      await this.reply(msg, `命令执行出错了：${(e as Error).message}`).catch(() => {});
+    }
+  }
+
+  private async runAi(msg: InboundMessage, content: string) {
+    const cfg = this.deps.config;
+    if (!cfg.ai.enabled || !this.deps.ai) return;
+    const now = this.now();
+    const last = this.lastAi.get(msg.userId) ?? 0;
+    if (now - last < cfg.ai.user_cooldown_secs * 1000) return;
+    this.lastAi.set(msg.userId, now);
+
+    const key = sessionKey(msg);
+    const history = this.history.takeSince(key, cfg.ai.history_lines, true);
+    const text = buildTurnText(msg, content, history);
+    const groupRule = msg.scene === "group" ? cfg.persona.groups?.[msg.chatId] : undefined;
+    const sessionRules = [
+      msg.scene === "group" ? `这是 QQ 群 ${msg.chatId} 的会话。` : `这是和 QQ 用户 ${msg.chatId} 的私聊会话。`,
+      groupRule ?? "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      log.info(`AI <- ${msg.userName}(${msg.userId}) @ ${key}: ${content.slice(0, 60)}`);
+      const raw = await this.deps.ai.chat({ key, text, sessionRules }, cfg.ai.timeout_secs * 1000);
+      const { text: replyText, memeIds } = extractMemeMarkers(raw);
+      let out = stripMarkdown(replyText);
+      if (out.length > cfg.ai.max_reply_chars) out = out.slice(0, cfg.ai.max_reply_chars) + "…";
+      const segs: OutSegment[] = [];
+      if (out) segs.push({ type: "text", text: out });
+      const store = this.deps.memes?.();
+      const meme = memeIds.length && store ? store.byId(memeIds[0]) : undefined;
+      if (meme?.allowAI) {
+        try {
+          segs.push({ type: "image", file: store!.imagePath(meme), summary: meme.name });
+        } catch {}
+      }
+      if (!segs.length) return;
+      await this.reply(msg, segs);
+      this.history.push(key, { time: Math.floor(now / 1000), userId: this.deps.adapter.selfId() ?? "bot", userName: cfg.bot.name, text: out, fromBot: true });
+    } catch (e) {
+      log.error("AI 回复失败：", (e as Error).message);
+      await this.reply(msg, "喵…我脑子卡住了，稍后再试试 (･_･)").catch(() => {});
+    }
+  }
+}
