@@ -1,0 +1,81 @@
+# MeowSev v3 配置模板。复制为 config.toml（已在 .gitignore 中）后填写。
+# 不要把真实的 token / API key 提交到 git！
+
+[bot]
+name = "喵喵"                 # 机器人名字（人设里的 {{name}}）
+command_prefixes = ["喵喵"]   # 命令前缀：「喵喵 help」「喵喵 weather 合肥」
+admins = []                   # 管理员 QQ 号（字符串），可用 「喵喵 reset」 清空本群 AI 记忆
+# 只在这些群里工作；留空 = 所有群
+allowed_groups = []
+blocked_users = []
+# 私聊是否启用 AI 聊天
+private_chat = true
+
+[qq]
+adapter = "milky"             # 目前只实现了 milky（LLBot / Lagrange.Milky）
+[qq.milky]
+# LLBot 里开启 Milky 协议后，填写它监听的 HTTP 地址（只监听 127.0.0.1 即可）
+base_url = "http://127.0.0.1:3010"   # LLBot Milky 默认端口 3010（HTTP 与事件 WS 共用）
+access_token = ""             # 与 LLBot Milky 配置里的 access_token 一致；强烈建议设置
+
+[ai]
+enabled = true
+backend = "yomi"
+# AI 回复超时时间（秒）
+timeout_secs = 120
+# 同一个人两次 AI 请求之间的最小间隔（秒）
+user_cooldown_secs = 3
+# 每次发给 AI 时附带的最近群聊条数（不含 bot 自己）
+history_lines = 12
+# 单条回复最大字数，超过会截断
+max_reply_chars = 1500
+
+[ai.yomi]
+bin = "~/.yomi-meowsev/bin/yomi"               # scripts/install-yomi.sh 安装的锁定版本；用 brew 版就写 "yomi"
+config = "~/.yomi-meowsev/config.toml"         # 由 `bun run setup:yomi` 生成
+socket = "unix://~/.yomi-meowsev/daemon.sock"  # 独立 socket，不和你自己平时用的 yomi 冲突
+# yomi 的 data_dir = config 所在目录（~/.yomi-meowsev），工具/hook/会话规则都在里面
+
+# 交给 setup:yomi 生成 yomi 的 config.toml 用（只存在本地）
+[ai.model]
+provider = "openai"                            # openai（兼容 Kimi/OpenRouter 等）/ anthropic / openai_response
+endpoint = "https://api.moonshot.cn/v1"
+model_id = "kimi-k2.6"
+api_key = "sk-REPLACE_ME"
+temperature = 1
+context_window = 131072
+allow_web_search = true                        # 是否允许 yomi 自带的 web_search 工具
+
+# 人设附加「记忆」段（原 main 分支 server/AI/index.ts 里的内容），按需修改
+[persona]
+master = "七庙庙"
+self_qq = "2314554773"
+# 额外追加到人设末尾的文本（可选）
+extra = ""
+# 按群追加的规则（写入 yomi 的 session rules，≤4096 字节）
+# [persona.groups]
+# "123456789" = "这个群主要聊 Arknights，回答尽量简短。"
+
+[links]
+bilibili = true
+xiaoheihe = true
+# 同一个群内同一链接多少秒内不重复出卡片
+dedupe_secs = 300
+
+[features]
+# 表情包：兼容旧版 memes.toml（[[memes]] 列表）与图片目录
+meme_config = "../Server/memes.toml"
+meme_dir = "../Server/public/meme"
+# 校车图片（v2-refactor 分支里已有的图片）
+bus_image = "../Server/bus.jpg"
+gx_bus_image = "../Server/src/data/ustc/gxbus.png"
+# 需要浏览器截图的功能（小黑盒卡片、实时校车）是否启用 puppeteer
+use_browser = true
+
+[admin]
+enabled = true
+host = "127.0.0.1"   # 只能是 127.0.0.1 / ::1 / localhost，其他值会拒绝启动
+port = 6041
+
+[storage]
+data_dir = "./data"  # 运行时数据（会话映射、缓存、截图），已 gitignore

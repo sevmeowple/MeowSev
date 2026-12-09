@@ -1,0 +1,161 @@
+import { parse } from "smol-toml";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+
+export interface AppConfig {
+  bot: {
+    name: string;
+    command_prefixes: string[];
+    admins: string[];
+    allowed_groups: string[];
+    blocked_users: string[];
+    private_chat: boolean;
+  };
+  qq: {
+    adapter: "milky";
+    milky: { base_url: string; access_token: string };
+  };
+  ai: {
+    enabled: boolean;
+    backend: "yomi";
+    timeout_secs: number;
+    user_cooldown_secs: number;
+    history_lines: number;
+    max_reply_chars: number;
+    yomi: { bin: string; config: string; socket: string };
+    model: {
+      provider: string;
+      endpoint: string;
+      model_id: string;
+      api_key: string;
+      temperature?: number;
+      context_window: number;
+      allow_web_search: boolean;
+    };
+  };
+  persona: {
+    master: string;
+    self_qq: string;
+    extra: string;
+    groups: Record<string, string>;
+  };
+  links: { bilibili: boolean; xiaoheihe: boolean; dedupe_secs: number };
+  features: {
+    meme_config: string;
+    meme_dir: string;
+    bus_image: string;
+    gx_bus_image: string;
+    use_browser: boolean;
+  };
+  admin: { enabled: boolean; host: string; port: number };
+  storage: { data_dir: string };
+  /** 配置文件所在目录，相对路径都以它为基准 */
+  baseDir: string;
+}
+
+export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
+  bot: {
+    name: "喵喵",
+    command_prefixes: ["喵喵"],
+    admins: [],
+    allowed_groups: [],
+    blocked_users: [],
+    private_chat: true,
+  },
+  qq: { adapter: "milky", milky: { base_url: "http://127.0.0.1:3010", access_token: "" } },
+  ai: {
+    enabled: true,
+    backend: "yomi",
+    timeout_secs: 120,
+    user_cooldown_secs: 3,
+    history_lines: 12,
+    max_reply_chars: 1500,
+    yomi: {
+      bin: "~/.yomi-meowsev/bin/yomi",
+      config: "~/.yomi-meowsev/config.toml",
+      socket: "unix://~/.yomi-meowsev/daemon.sock",
+    },
+    model: {
+      provider: "openai",
+      endpoint: "",
+      model_id: "",
+      api_key: "",
+      context_window: 131072,
+      allow_web_search: true,
+    },
+  },
+  persona: { master: "", self_qq: "", extra: "", groups: {} },
+  links: { bilibili: true, xiaoheihe: true, dedupe_secs: 300 },
+  features: {
+    meme_config: "../Server/memes.toml",
+    meme_dir: "../Server/public/meme",
+    bus_image: "../Server/bus.jpg",
+    gx_bus_image: "../Server/src/data/ustc/gxbus.png",
+    use_browser: true,
+  },
+  admin: { enabled: true, host: "127.0.0.1", port: 6041 },
+  storage: { data_dir: "./data" },
+};
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
+}
+
+/** 深合并：用户配置覆盖默认值（数组整体替换） */
+export function deepMerge<T>(base: T, override: unknown): T {
+  if (!isPlainObject(override)) return base;
+  const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(override)) {
+    const b = out[k];
+    out[k] = isPlainObject(b) && isPlainObject(v) ? deepMerge(b, v) : v;
+  }
+  return out as T;
+}
+
+/** 展开 ~ 并把相对路径解析到 baseDir */
+export function resolvePath(p: string, baseDir: string): string {
+  if (!p) return p;
+  if (p === "~" || p.startsWith("~/")) return path.join(homedir(), p.slice(1));
+  return path.isAbsolute(p) ? p : path.resolve(baseDir, p);
+}
+
+/** unix://~/x.sock → unix:///home/u/x.sock；ws:// 原样返回 */
+export function resolveSocket(s: string): string {
+  if (s.startsWith("unix://")) {
+    const rest = s.slice("unix://".length);
+    return "unix://" + resolvePath(rest, process.cwd());
+  }
+  return s;
+}
+
+export function validateConfig(cfg: AppConfig): string[] {
+  const errors: string[] = [];
+  if (!LOOPBACK_HOSTS.has(cfg.admin.host)) {
+    errors.push(`admin.host 只能是 127.0.0.1 / ::1 / localhost（当前: ${cfg.admin.host}）`);
+  }
+  if (!cfg.bot.command_prefixes.length) errors.push("bot.command_prefixes 不能为空");
+  if (cfg.qq.adapter !== "milky") errors.push(`不支持的 qq.adapter: ${cfg.qq.adapter}`);
+  if (!/^https?:\/\//.test(cfg.qq.milky.base_url)) errors.push("qq.milky.base_url 需以 http(s):// 开头");
+  return errors;
+}
+
+export function loadConfig(file = process.env.MEOWSEV_CONFIG ?? "config.toml"): AppConfig {
+  const abs = path.resolve(file);
+  if (!existsSync(abs)) {
+    throw new Error(`找不到配置文件 ${abs}，请先 cp config.example.toml config.toml 并填写`);
+  }
+  const raw = parse(readFileSync(abs, "utf8"));
+  const merged = deepMerge(DEFAULT_CONFIG, raw) as AppConfig;
+  merged.baseDir = path.dirname(abs);
+  // 统一成字符串，避免 TOML 里写成数字
+  merged.bot.admins = merged.bot.admins.map(String);
+  merged.bot.allowed_groups = merged.bot.allowed_groups.map(String);
+  merged.bot.blocked_users = merged.bot.blocked_users.map(String);
+  merged.persona.self_qq = String(merged.persona.self_qq ?? "");
+  const errors = validateConfig(merged);
+  if (errors.length) throw new Error("配置错误:\n- " + errors.join("\n- "));
+  return merged;
+}
