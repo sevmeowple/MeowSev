@@ -1,0 +1,6 @@
+node_modules/
+config.toml
+data/
+*.log
+.env
+yomi/generated/

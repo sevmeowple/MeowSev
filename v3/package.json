@@ -1,0 +1,29 @@
+{
+  "name": "meowsev-v3",
+  "version": "3.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "description": "MeowSev v3: QQ (Milky/LLBot) bridge with yomi as the AI core",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun run --watch src/index.ts",
+    "setup:yomi": "bun run scripts/setup-yomi.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test",
+    "pm2:start": "pm2 start deploy/ecosystem.config.cjs",
+    "pm2:stop": "pm2 stop meowsev-v3 meowsev-yomi",
+    "pm2:logs": "pm2 logs meowsev-v3"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "smol-toml": "^1.5.2"
+  },
+  "optionalDependencies": {
+    "puppeteer": "^24.30.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.2",
+    "typescript": "^5.9.3"
+  }
+}
