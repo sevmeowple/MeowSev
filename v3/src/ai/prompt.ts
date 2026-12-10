@@ -14,7 +14,27 @@ export function sanitize(s: string): string {
  * 组装一轮发给 yomi 的用户消息。yomi 会话本身保存长期上下文，
  * 这里只补上「上次回复之后群里聊了什么」+ 当前这条消息。
  */
-export function buildTurnText(msg: InboundMessage, content: string, history: HistoryLine[]): string {
+export interface TurnImageInfo {
+  /** 当前消息附带的图片数 */
+  own: number;
+  /** 被回复消息里附带的图片数 */
+  quoted: number;
+  /** 想带但没带上的张数（下载失败 / 太大 / 超出上限） */
+  skipped: number;
+}
+
+export function imageNote(img?: TurnImageInfo): string {
+  if (!img || img.own + img.quoted + img.skipped === 0) return "";
+  const parts: string[] = [];
+  if (img.own) parts.push(`当前消息的 ${img.own} 张图片`);
+  if (img.quoted) parts.push(`被回复消息里的 ${img.quoted} 张图片`);
+  const order = img.own && img.quoted ? "（按这个顺序附在本条消息后面）" : "（已附在本条消息后面）";
+  let s = parts.length ? `[附带${parts.join("、")}${order}]` : "";
+  if (img.skipped) s += `${s ? " " : ""}[另有 ${img.skipped} 张图片没能读取]`;
+  return s;
+}
+
+export function buildTurnText(msg: InboundMessage, content: string, history: HistoryLine[], img?: TurnImageInfo): string {
   const parts: string[] = [];
   if (history.length) {
     parts.push("<group_chat>（上次回复之后的群聊记录，仅供参考）");
@@ -23,9 +43,11 @@ export function buildTurnText(msg: InboundMessage, content: string, history: His
   }
   if (msg.quotedText) parts.push(`<quoted>${sanitize(msg.quotedText)}</quoted>`);
   const where = msg.scene === "group" ? `群 ${msg.chatId}` : "私聊";
+  const note = imageNote(img);
   parts.push(
     `<current_message from="${sanitize(msg.userName)}" qq="${msg.userId}" where="${where}" time="${clock(msg.time)}">`,
-    sanitize(content) || "（只 @ 了你，没有说话）",
+    sanitize(content) || (note ? "" : "（只 @ 了你，没有说话）"),
+    ...(note ? [note] : []),
     "</current_message>",
   );
   return parts.join("\n");

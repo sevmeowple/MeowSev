@@ -67,6 +67,8 @@ export function renderYomiConfig(cfg: AppConfig, paths: YomiPaths, systemPrompt:
       update_session_title: false,
       cron_tool: false,
       todo_tool: false,
+      // 这个开关只管「教 agent 在回复里用 <yomi_attachments> 发文件」，与「用户发来的图片」无关：
+      // 看图走 send_message 的 image_url 内容块，不需要它；保持关闭，避免模型往回复里塞附件标记。
       attachments: false,
     },
     gc: { retention_days: 365, keep_pinned: true, auto: false },

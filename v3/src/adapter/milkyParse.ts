@@ -82,13 +82,19 @@ export function parseMilkyEvent(ev: any, selfId?: string): InboundMessage | null
 
   let mentionsSelf = false;
   let quotedText: string | undefined;
+  const quotedImageUrls: string[] = [];
   const cardPayloads: string[] = [];
   const imageUrls: string[] = [];
   for (const s of segs) {
     if (s.type === "mention" && String(s.data?.user_id) === self) mentionsSelf = true;
     if (s.type === "reply") {
       if (String(s.data?.sender_id) === self) mentionsSelf = true;
-      if (Array.isArray(s.data?.segments)) quotedText = segmentsToText(s.data.segments);
+      if (Array.isArray(s.data?.segments)) {
+        quotedText = segmentsToText(s.data.segments);
+        for (const q of s.data.segments as MilkySegment[]) {
+          if (q.type === "image" && typeof q.data?.temp_url === "string") quotedImageUrls.push(q.data.temp_url);
+        }
+      }
     }
     if (s.type === "light_app" && typeof s.data?.json_payload === "string") cardPayloads.push(s.data.json_payload);
     if (s.type === "xml" && typeof s.data?.xml_payload === "string") cardPayloads.push(s.data.xml_payload);
@@ -112,6 +118,7 @@ export function parseMilkyEvent(ev: any, selfId?: string): InboundMessage | null
     cardPayloads,
     imageUrls,
     quotedText,
+    quotedImageUrls,
     time: d.time ?? ev.time ?? Math.floor(Date.now() / 1000),
   };
 }

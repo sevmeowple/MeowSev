@@ -13,6 +13,7 @@ import { YomiBackend } from "./ai/yomi";
 import type { AiBackend } from "./ai/types";
 import { setBrowserEnabled } from "./features/browser";
 import { ChatHistory } from "./ai/history";
+import { cleanupImages, collectTurnImages } from "./ai/images";
 
 export function createAdapter(cfg: AppConfig): ChatAdapter {
   // 以后要接 OneBot11 / QQ 官方 API，在这里加分支即可
@@ -58,12 +59,27 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
   });
   const store = new MemeStore(resolvePath(cfg.features.meme_config, cfg.baseDir), resolvePath(cfg.features.meme_dir, cfg.baseDir));
   const memes = () => store;
+  const imgCfg = cfg.ai.images;
+  const imageDir = path.join(dataDir, "images");
+  const fetchImages = imgCfg.enabled
+    ? async (own: string[], quoted: string[]) => {
+        cleanupImages(imageDir, imgCfg.keep_hours * 3600 * 1000);
+        return collectTurnImages(own, quoted, {
+          dir: imageDir,
+          maxBytes: imgCfg.max_mb * 1024 * 1024,
+          maxCount: imgCfg.max_per_turn,
+          timeoutMs: imgCfg.timeout_secs * 1000,
+          proxy: imgCfg.proxy || undefined,
+        });
+      }
+    : undefined;
   const router = new Router({
     config: cfg,
     adapter,
     commands: createCommands(memes),
     ai,
     memes,
+    fetchImages,
     renderCard: (ref) => renderLinkCard(ref, { shotsDir: path.join(dataDir, "shots"), useBrowser: cfg.features.use_browser }),
     history,
   });

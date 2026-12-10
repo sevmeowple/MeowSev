@@ -30,6 +30,16 @@ history_lines = 12
 # 单条回复最大字数，超过会截断
 max_reply_chars = 1500
 
+# 图片理解：被喵喵处理的消息（喵喵 前缀 / @ / 回复 / 私聊）里的图片，以及被回复消息里的图片，
+# 会下载到 data_dir/images 后作为附件发给模型；普通群聊消息里的图片不会下载。
+[ai.images]
+enabled = true
+max_per_turn = 4        # 每轮最多附带几张（当前消息优先，剩余名额给被回复的消息）
+max_mb = 10             # 单张上限
+timeout_secs = 15
+keep_hours = 6          # 临时文件保留多久
+proxy = ""              # 直连下载失败后重试用的 HTTP 代理，如 "http://127.0.0.1:7890"
+
 [ai.yomi]
 bin = "~/.yomi-meowsev/bin/yomi"               # scripts/install-yomi.sh 安装的锁定版本；用 brew 版就写 "yomi"
 config = "~/.yomi-meowsev/config.toml"         # 由 `bun run setup:yomi` 生成

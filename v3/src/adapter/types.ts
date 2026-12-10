@@ -26,6 +26,8 @@ export interface InboundMessage extends ChatTarget {
   imageUrls: string[];
   /** 被回复消息的文本（如果有） */
   quotedText?: string;
+  /** 被回复消息里的图片临时 URL（如果有） */
+  quotedImageUrls?: string[];
   time: number;
 }
 

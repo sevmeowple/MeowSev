@@ -181,6 +181,24 @@ export class YomiBackend implements AiBackend {
     return sid;
   }
 
+  /**
+   * 把一轮用户消息送进会话。纯文本走 `session send`；带图片时用 `send_message` RPC 的
+   * content blocks（text + OpenAI 风格 image_url data URL）。base64 可能很大，所以参数走 stdin，
+   * 不放命令行（macOS 的 ARG_MAX 只有 1MB）。daemon 会把图片落盘成 asset，会话历史里不膨胀。
+   */
+  private async deliver(sid: string, turn: AiTurn): Promise<void> {
+    if (!turn.images?.length) {
+      await this.cli(["session", "send", "-s", sid], turn.text);
+      return;
+    }
+    const blocks: unknown[] = [{ type: "text", text: turn.text }];
+    for (const img of turn.images) {
+      const b64 = readFileSync(img.path).toString("base64");
+      blocks.push({ type: "image_url", image_url: { url: `data:${img.mime};base64,${b64}` } });
+    }
+    await this.cli(["rpc", "--compact", "send_message"], JSON.stringify({ session_id: sid, blocks }), 60000);
+  }
+
   /** 同一个会话的请求串行执行 */
   private serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.queues.get(key) ?? Promise.resolve();
@@ -198,7 +216,7 @@ export class YomiBackend implements AiBackend {
       const sid = await this.sessionFor(turn.key, turn.sessionRules);
       const before = await this.rpc<YomiMessage[]>("list_messages", { session_id: sid });
       const count = before.length;
-      await this.cli(["session", "send", "-s", sid], turn.text);
+      await this.deliver(sid, turn);
       const deadline = Date.now() + timeoutMs;
       const interval = this.opts.pollIntervalMs ?? 600;
       let idleWithoutReply = 0;

@@ -7,6 +7,8 @@ export interface AiTurn {
   text: string;
   /** 首次创建会话时写入的会话规则（群专属设定） */
   sessionRules?: string;
+  /** 随本轮附带的本地图片（当前消息的图片在前，被引用消息的在后） */
+  images?: { path: string; mime: string }[];
 }
 
 export interface AiBackend {

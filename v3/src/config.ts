@@ -24,6 +24,17 @@ export interface AppConfig {
     history_lines: number;
     max_reply_chars: number;
     yomi: { bin: string; config: string; socket: string };
+    /** 图片理解：被 AI 处理的消息里的图片会下载到 data_dir/images 并作为附件发给模型 */
+    images: {
+      enabled: boolean;
+      max_per_turn: number;
+      max_mb: number;
+      timeout_secs: number;
+      /** 临时文件保留小时数 */
+      keep_hours: number;
+      /** 直连下载失败后重试用的 HTTP 代理，留空不重试 */
+      proxy: string;
+    };
     model: {
       provider: string;
       endpoint: string;
@@ -76,6 +87,7 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
       config: "~/.yomi-meowsev/config.toml",
       socket: "unix://~/.yomi-meowsev/daemon.sock",
     },
+    images: { enabled: true, max_per_turn: 4, max_mb: 10, timeout_secs: 15, keep_hours: 6, proxy: "" },
     model: {
       provider: "openai",
       endpoint: "",

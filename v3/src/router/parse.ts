@@ -10,7 +10,7 @@ export interface ParsedCommand {
 
 /**
  * 解析「喵喵 cmd a b」形式的命令。
- * - 前缀后必须是空白或结束（「喵喵叫」不算命令，避免误触）
+ * - 前缀后必须是空白、结束或紧跟图片/表情占位（「喵喵叫」不算命令，避免误触）
  * - 允许前面有 @机器人 已被去掉后留下的空白
  */
 export function parseCommand(text: string, prefixes: string[]): ParsedCommand | null {
@@ -18,7 +18,8 @@ export function parseCommand(text: string, prefixes: string[]): ParsedCommand | 
   for (const prefix of [...prefixes].sort((a, b) => b.length - a.length)) {
     if (!t.startsWith(prefix)) continue;
     const after = t.slice(prefix.length);
-    if (after.length && !/^\s/.test(after)) continue;
+    // 「喵喵」后面紧跟图片/表情（QQ 里文字和图片是相邻的消息段，渲染出来没有空格）也算叫它
+    if (after.length && !/^\s/.test(after) && !/^\[(图片|动画表情|表情)\]/.test(after)) continue;
     const rest = after.trim();
     const parts = rest.length ? rest.split(/\s+/) : [];
     const [name = "", ...args] = parts;

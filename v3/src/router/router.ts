@@ -4,6 +4,7 @@ import type { AiBackend } from "../ai/types";
 import { sessionKey } from "../ai/types";
 import { ChatHistory } from "../ai/history";
 import { buildTurnText, extractMemeMarkers, stripMarkdown } from "../ai/prompt";
+import type { TurnImages } from "../ai/images";
 import { CommandRegistry, type CommandContext } from "../commands/types";
 import { parseCommand } from "./parse";
 import { extractLinks, type LinkRef } from "./links";
@@ -20,6 +21,8 @@ export interface RouterDeps {
   memes?: () => MemeStore;
   renderCard?: (ref: LinkRef) => Promise<OutSegment[] | null>;
   now?: () => number;
+  /** 取图（下载到临时目录）；不传则不带图。只在消息要交给 AI 时调用 */
+  fetchImages?: (own: string[], quoted: string[]) => Promise<TurnImages>;
   /** 群聊历史（默认纯内存 SQLite，应用装配时传入 data_dir/meowsev.db） */
   history?: ChatHistory;
 }
@@ -154,7 +157,19 @@ export class Router {
 
     const key = sessionKey(msg);
     const history = this.history.takeSince(key, cfg.ai.history_lines, true);
-    const text = buildTurnText(msg, content, history);
+    const wantOwn = msg.imageUrls ?? [];
+    const wantQuoted = msg.quotedImageUrls ?? [];
+    let imgs: TurnImages | undefined;
+    if (cfg.ai.images.enabled && this.deps.fetchImages && wantOwn.length + wantQuoted.length > 0) {
+      try {
+        imgs = await this.deps.fetchImages(wantOwn, wantQuoted);
+      } catch (e) {
+        log.warn("取图失败，按纯文字处理：", (e as Error).message);
+      }
+    }
+    const attached = imgs ? [...imgs.own, ...imgs.quoted] : [];
+    const imgInfo = imgs ? { own: imgs.own.length, quoted: imgs.quoted.length, skipped: imgs.skipped } : undefined;
+    const text = buildTurnText(msg, content, history, imgInfo);
     const groupRule = msg.scene === "group" ? cfg.persona.groups?.[msg.chatId] : undefined;
     const sessionRules = [
       msg.scene === "group" ? `这是 QQ 群 ${msg.chatId} 的会话。` : `这是和 QQ 用户 ${msg.chatId} 的私聊会话。`,
@@ -164,7 +179,17 @@ export class Router {
       .join("\n");
     try {
       log.info(`AI <- ${msg.userName}(${msg.userId}) @ ${key}: ${content.slice(0, 60)}`);
-      const raw = await this.deps.ai.chat({ key, text, sessionRules }, cfg.ai.timeout_secs * 1000);
+      if (attached.length) log.info(`AI 附带 ${attached.length} 张图片 @ ${key}`);
+      let raw: string;
+      try {
+        raw = await this.deps.ai.chat({ key, text, sessionRules, images: attached }, cfg.ai.timeout_secs * 1000);
+      } catch (e) {
+        if (!attached.length) throw e;
+        // 图片可能被模型端拒绝（如动图、过大）：退回纯文字再试一次，别让这条消息白白失败
+        log.warn("带图回复失败，改为不带图重试：", (e as Error).message);
+        const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0) });
+        raw = await this.deps.ai.chat({ key, text: plain }, cfg.ai.timeout_secs * 1000);
+      }
       const { text: replyText, memeIds } = extractMemeMarkers(raw);
       let out = stripMarkdown(replyText);
       if (out.length > cfg.ai.max_reply_chars) out = out.slice(0, cfg.ai.max_reply_chars) + "…";
