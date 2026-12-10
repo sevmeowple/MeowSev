@@ -156,11 +156,18 @@ yomi session list                # 所有群的会话
 yomi session cat -s <sess_id>    # 看某个群的 AI 聊天记录
 yomi doctor                      # 健康检查
 cat v3/data/yomi-sessions.json   # 群 → yomi 会话的映射
+sqlite3 v3/data/meowsev.db 'select * from chat_history order by id desc limit 20'   # 最近的群聊记录
 ```
 
 - 改人设：编辑 `v3/yomi/persona.md` / `v3/yomi/output-rules.md` 或 `config.toml` 的 `[persona]`，
   然后 `bun run setup:yomi && yomi daemon reload`。已存在的会话要 `喵喵 reset` 后才会用上新人设。
 - 给某个群单独加设定：`config.toml` 里 `[persona.groups]`，对新建的会话生效（或 reset）。
+
+## 群聊历史（SQLite）
+
+- 「上次 AI 回复之后」群里说了什么，存在 `[storage].data_dir`（默认 `./data`）下的 SQLite 文件 `meowsev.db` 里（`bun:sqlite`，WAL 模式），
+  重启后不会丢。每个群/私聊最多保留 `storage.history_capacity`（默认 60）条，被叫到时取其中上次回复之后的最多 `ai.history_lines`（默认 12）条交给 AI。
+- `喵喵 reset` 会删掉该会话的历史和游标。`data/` 已在 `.gitignore` 里，不会提交。
 
 ## 版本锁定
 

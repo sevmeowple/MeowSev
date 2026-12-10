@@ -9,7 +9,7 @@ const log = logger("main");
 
 const cfg = loadConfig();
 mkdirSync(resolvePath(cfg.storage.data_dir, cfg.baseDir), { recursive: true });
-const { adapter, ai, router } = createApp(cfg);
+const { adapter, ai, router, history } = createApp(cfg);
 
 if (ai) {
   const ok = await ai.ping();
@@ -35,6 +35,7 @@ async function shutdown(sig: string) {
   await adapter.stop().catch(() => {});
   admin?.stop(true);
   await closeBrowser();
+  history.close();
   process.exit(0);
 }
 process.on("SIGINT", () => shutdown("SIGINT"));

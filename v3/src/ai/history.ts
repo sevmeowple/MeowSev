@@ -1,3 +1,6 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 import type { InboundMessage } from "../adapter/types";
 
 export interface HistoryLine {
@@ -8,25 +11,102 @@ export interface HistoryLine {
   fromBot?: boolean;
 }
 
+export interface ChatHistoryOptions {
+  /** 每个会话最多保留多少条（默认 60） */
+  capacity?: number;
+  /** SQLite 文件路径，":memory:" 表示纯内存（测试用）。默认 ":memory:" */
+  dbPath?: string;
+}
+
+interface Row {
+  id: number;
+  time: number;
+  user_id: string;
+  user_name: string;
+  text: string;
+  from_bot: number;
+}
+
 /**
  * 每个会话保留最近 N 条聊天，记录「上次 AI 回复之后」发生了什么，
  * 这样 AI 被叫到时能看到前因后果（对应 v2 buildSystemPrompt 里的「频道内最近的对话历史」）。
+ *
+ * 数据存在 SQLite（bun:sqlite）里：
+ * - chat_history：每条聊天一行，自增 id 决定先后顺序
+ * - chat_history_cursor：每个会话一个「已消费」游标（consumed_id = 上次 takeSince 时该会话最后一条的 id），
+ *   所以重启后 takeSince 仍然只返回上次 AI 回复之后的新消息。
  */
 export class ChatHistory {
-  private buf = new Map<string, HistoryLine[]>();
-  private consumed = new Map<string, number>();
+  private db: Database;
+  private capacity: number;
+  readonly dbPath: string;
 
-  constructor(private capacity = 50) {}
+  private qInsert;
+  private qPrune;
+  private qRows;
+  private qMaxId;
+  private qGetCursor;
+  private qSetCursor;
+  private qDelRows;
+  private qDelCursor;
+
+  constructor(opts: number | ChatHistoryOptions = {}) {
+    const o: ChatHistoryOptions = typeof opts === "number" ? { capacity: opts } : opts;
+    this.capacity = Math.max(1, Math.floor(o.capacity ?? 60));
+    this.dbPath = o.dbPath ?? ":memory:";
+    if (this.dbPath !== ":memory:") mkdirSync(path.dirname(path.resolve(this.dbPath)), { recursive: true });
+    this.db = new Database(this.dbPath, { create: true });
+    if (this.dbPath !== ":memory:") this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA busy_timeout = 3000;");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS chat_history (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_key TEXT    NOT NULL,
+        time        INTEGER NOT NULL,
+        user_id     TEXT    NOT NULL,
+        user_name   TEXT    NOT NULL,
+        text        TEXT    NOT NULL,
+        from_bot    INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_chat_history_key_id ON chat_history(session_key, id);
+      CREATE TABLE IF NOT EXISTS chat_history_cursor (
+        session_key TEXT PRIMARY KEY,
+        consumed_id INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    this.qInsert = this.db.query(
+      "INSERT INTO chat_history (session_key, time, user_id, user_name, text, from_bot) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    // 只保留该会话最近 capacity 条
+    this.qPrune = this.db.query(`
+      DELETE FROM chat_history
+      WHERE session_key = ?1
+        AND id <= (SELECT id FROM chat_history WHERE session_key = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)
+    `);
+    this.qRows = this.db.query<Row, [string]>(
+      "SELECT id, time, user_id, user_name, text, from_bot FROM chat_history WHERE session_key = ? ORDER BY id ASC",
+    );
+    this.qMaxId = this.db.query<{ m: number | null }, [string]>(
+      "SELECT MAX(id) AS m FROM chat_history WHERE session_key = ?",
+    );
+    this.qGetCursor = this.db.query<{ consumed_id: number }, [string]>(
+      "SELECT consumed_id FROM chat_history_cursor WHERE session_key = ?",
+    );
+    this.qSetCursor = this.db.query(
+      "INSERT INTO chat_history_cursor (session_key, consumed_id) VALUES (?, ?) ON CONFLICT(session_key) DO UPDATE SET consumed_id = excluded.consumed_id",
+    );
+    this.qDelRows = this.db.query("DELETE FROM chat_history WHERE session_key = ?");
+    this.qDelCursor = this.db.query("DELETE FROM chat_history_cursor WHERE session_key = ?");
+  }
+
+  private pushTx = (key: string, line: HistoryLine) =>
+    this.db.transaction(() => {
+      this.qInsert.run(key, line.time, line.userId, line.userName, line.text, line.fromBot ? 1 : 0);
+      this.qPrune.run(key, this.capacity);
+    })();
 
   push(key: string, line: HistoryLine) {
-    const arr = this.buf.get(key) ?? [];
-    arr.push(line);
-    if (arr.length > this.capacity) {
-      const drop = arr.length - this.capacity;
-      arr.splice(0, drop);
-      this.consumed.set(key, Math.max(0, (this.consumed.get(key) ?? 0) - drop));
-    }
-    this.buf.set(key, arr);
+    this.pushTx(key, line);
   }
 
   pushMessage(key: string, msg: InboundMessage) {
@@ -34,18 +114,43 @@ export class ChatHistory {
     this.push(key, { time: msg.time, userId: msg.userId, userName: msg.userName, text: msg.text });
   }
 
+  private takeTx = (key: string, limit: number, excludeLast: boolean) =>
+    this.db.transaction(() => {
+      const rows = this.qRows.all(key);
+      const consumedId = this.qGetCursor.get(key)?.consumed_id ?? 0;
+      // 第一条 id > consumed_id 的位置（被裁剪掉的旧行不影响）
+      let from = rows.findIndex((r) => r.id > consumedId);
+      if (from < 0) from = rows.length;
+      const end = excludeLast ? Math.max(from, rows.length - 1) : rows.length;
+      const lines = rows
+        .slice(from, end)
+        .filter((r) => !r.from_bot)
+        .map((r) => toLine(r));
+      // 与旧实现一致：当前触发消息（最后一条）也标记为已消费
+      const maxId = this.qMaxId.get(key)?.m;
+      this.qSetCursor.run(key, Math.max(consumedId, maxId ?? 0));
+      return lines.slice(-limit);
+    })();
+
   /** 取出自上次 take 以来的新消息（最多 limit 条，不含最后一条=当前触发消息时可用 excludeLast） */
   takeSince(key: string, limit: number, excludeLast = true): HistoryLine[] {
-    const arr = this.buf.get(key) ?? [];
-    const from = this.consumed.get(key) ?? 0;
-    const end = excludeLast ? Math.max(from, arr.length - 1) : arr.length;
-    const lines = arr.slice(from, end).filter((l) => !l.fromBot);
-    this.consumed.set(key, arr.length);
-    return lines.slice(-limit);
+    return this.takeTx(key, limit, excludeLast);
   }
 
   clear(key: string) {
-    this.buf.delete(key);
-    this.consumed.delete(key);
+    this.db.transaction(() => {
+      this.qDelRows.run(key);
+      this.qDelCursor.run(key);
+    })();
   }
+
+  close() {
+    this.db.close();
+  }
+}
+
+function toLine(r: Row): HistoryLine {
+  const l: HistoryLine = { time: r.time, userId: r.user_id, userName: r.user_name, text: r.text };
+  if (r.from_bot) l.fromBot = true;
+  return l;
 }

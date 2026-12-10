@@ -12,6 +12,7 @@ import { renderLinkCard } from "./router/cards";
 import { YomiBackend } from "./ai/yomi";
 import type { AiBackend } from "./ai/types";
 import { setBrowserEnabled } from "./features/browser";
+import { ChatHistory } from "./ai/history";
 
 export function createAdapter(cfg: AppConfig): ChatAdapter {
   // 以后要接 OneBot11 / QQ 官方 API，在这里加分支即可
@@ -51,6 +52,10 @@ export function createCommands(memes: () => MemeStore): CommandRegistry {
 export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(cfg), ai: AiBackend | undefined = createAi(cfg)) {
   setBrowserEnabled(cfg.features.use_browser);
   const dataDir = resolvePath(cfg.storage.data_dir, cfg.baseDir);
+  const history = new ChatHistory({
+    capacity: cfg.storage.history_capacity,
+    dbPath: path.join(dataDir, "meowsev.db"),
+  });
   const store = new MemeStore(resolvePath(cfg.features.meme_config, cfg.baseDir), resolvePath(cfg.features.meme_dir, cfg.baseDir));
   const memes = () => store;
   const router = new Router({
@@ -60,6 +65,7 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
     ai,
     memes,
     renderCard: (ref) => renderLinkCard(ref, { shotsDir: path.join(dataDir, "shots"), useBrowser: cfg.features.use_browser }),
+    history,
   });
-  return { adapter, ai, router };
+  return { adapter, ai, router, history };
 }

@@ -20,6 +20,8 @@ export interface RouterDeps {
   memes?: () => MemeStore;
   renderCard?: (ref: LinkRef) => Promise<OutSegment[] | null>;
   now?: () => number;
+  /** 群聊历史（默认纯内存 SQLite，应用装配时传入 data_dir/meowsev.db） */
+  history?: ChatHistory;
 }
 
 export type RouteDecision =
@@ -54,11 +56,13 @@ export function decide(msg: InboundMessage, cfg: AppConfig, commands: CommandReg
 }
 
 export class Router {
-  readonly history = new ChatHistory(60);
+  readonly history: ChatHistory;
   private cardSeen = new Map<string, number>();
   private lastAi = new Map<string, number>();
 
-  constructor(private deps: RouterDeps) {}
+  constructor(private deps: RouterDeps) {
+    this.history = deps.history ?? new ChatHistory(60);
+  }
 
   private now() {
     return this.deps.now?.() ?? Date.now();

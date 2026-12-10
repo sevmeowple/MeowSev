@@ -78,4 +78,5 @@ host = "127.0.0.1"   # 只能是 127.0.0.1 / ::1 / localhost，其他值会拒�
 port = 6041
 
 [storage]
-data_dir = "./data"  # 运行时数据（会话映射、缓存、截图），已 gitignore
+data_dir = "./data"  # 运行时数据（会话映射、群聊历史 SQLite、缓存、截图），已 gitignore
+history_capacity = 60  # 每个群/私聊在 SQLite 里最多保留多少条最近聊天（data_dir/meowsev.db）
