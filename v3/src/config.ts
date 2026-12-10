@@ -49,7 +49,7 @@ export interface AppConfig {
     use_browser: boolean;
   };
   admin: { enabled: boolean; host: string; port: number };
-  storage: { data_dir: string };
+  storage: { data_dir: string; history_capacity: number };
   /** 配置文件所在目录，相对路径都以它为基准 */
   baseDir: string;
 }
@@ -95,7 +95,7 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
     use_browser: true,
   },
   admin: { enabled: true, host: "127.0.0.1", port: 6041 },
-  storage: { data_dir: "./data" },
+  storage: { data_dir: "./data", history_capacity: 60 },
 };
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -135,6 +135,9 @@ export function validateConfig(cfg: AppConfig): string[] {
   const errors: string[] = [];
   if (!LOOPBACK_HOSTS.has(cfg.admin.host)) {
     errors.push(`admin.host 只能是 127.0.0.1 / ::1 / localhost（当前: ${cfg.admin.host}）`);
+  }
+  if (!Number.isInteger(cfg.storage.history_capacity) || cfg.storage.history_capacity < 1) {
+    errors.push(`storage.history_capacity 需为正整数（当前: ${cfg.storage.history_capacity}）`);
   }
   if (!cfg.bot.command_prefixes.length) errors.push("bot.command_prefixes 不能为空");
   if (cfg.qq.adapter !== "milky") errors.push(`不支持的 qq.adapter: ${cfg.qq.adapter}`);
