@@ -28,8 +28,11 @@ module.exports = {
     },
     {
       name: "meowsev-v3",
-      script: "src/index.ts",
-      interpreter: "bun",
+      // PM2 的 bun fork 容器用 require() 加载入口，遇到 top-level await 的 ESM 会崩；
+      // 改为直接以子进程方式运行 bun（exec_interpreter none）。
+      script: process.env.BUN_BIN || "/Users/sevmeowple/.bun/bin/bun",
+      args: "run src/index.ts",
+      interpreter: "none",
       cwd: V3_DIR,
       env: { MEOWSEV_CONFIG: path.join(V3_DIR, "config.toml") },
       autorestart: true,

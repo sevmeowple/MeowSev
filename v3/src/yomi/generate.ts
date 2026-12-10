@@ -1,3 +1,4 @@
+import path from "node:path";
 import { stringify } from "smol-toml";
 import type { AppConfig } from "../config";
 import { TOOL_SPECS } from "./tools";
@@ -50,6 +51,8 @@ export function renderYomiConfig(cfg: AppConfig, paths: YomiPaths, systemPrompt:
   const doc = {
     auto_approve: "safe",
     data_dir: paths.dataDir,
+    // 只从 <data_dir>/skills 加载 skill，不读用户全局的 ~/.agents/skills（机器人不该带上用户自己的 agent skills）
+    skill_folders: [path.join(paths.dataDir, "skills")],
     models: [model],
     agent: {
       name: cfg.bot.name,

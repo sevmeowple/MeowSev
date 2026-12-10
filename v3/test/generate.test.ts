@@ -28,6 +28,7 @@ describe("yomi 配置生成", () => {
     const doc = parse(toml) as any;
     expect(doc.models[0]).toMatchObject({ name: "default", api_key: "sk-test", model_id: "m" });
     expect(doc.agent.enable_subagent).toBe(false);
+    expect(doc.skill_folders).toEqual(["/d/skills"]);
     expect(doc.features.attachments).toBe(false);
     const re = new RegExp(doc.agent.tool_blocklist[0], "i");
     for (const t of ["shell", "read", "write", "edit", "glob", "grep", "agent", "cron", "skill", "post_message"]) expect(re.test(t)).toBe(true);

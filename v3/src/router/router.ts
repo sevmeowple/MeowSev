@@ -177,11 +177,15 @@ export class Router {
           segs.push({ type: "image", file: store!.imagePath(meme), summary: meme.name });
         } catch {}
       }
-      if (!segs.length) return;
+      if (!segs.length) {
+        log.warn(`AI 回复为空，未发送 @ ${key}`);
+        return;
+      }
       await this.reply(msg, segs);
+      log.info(`AI -> @ ${key}: ${out.slice(0, 60)}${out.length > 60 ? "…" : ""}${segs.some((s) => s.type === "image") ? " [+表情包]" : ""}`);
       this.history.push(key, { time: Math.floor(now / 1000), userId: this.deps.adapter.selfId() ?? "bot", userName: cfg.bot.name, text: out, fromBot: true });
     } catch (e) {
-      log.error("AI 回复失败：", (e as Error).message);
+      log.error(`AI 回复失败 @ ${key}：`, (e as Error).message);
       await this.reply(msg, "喵…我脑子卡住了，稍后再试试 (･_･)").catch(() => {});
     }
   }
