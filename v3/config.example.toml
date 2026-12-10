@@ -90,3 +90,5 @@ port = 6041
 [storage]
 data_dir = "./data"  # 运行时数据（会话映射、群聊历史 SQLite、缓存、截图），已 gitignore
 history_capacity = 60  # 每个群/私聊在 SQLite 里最多保留多少条最近聊天（data_dir/meowsev.db）
+# 全部聊天（含命令消息）另存一份长期归档，供 AI 的 meow_message_search 检索；超过多少天自动删除，0 = 永久
+log_retention_days = 365

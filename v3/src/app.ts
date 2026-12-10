@@ -55,6 +55,7 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
   const dataDir = resolvePath(cfg.storage.data_dir, cfg.baseDir);
   const history = new ChatHistory({
     capacity: cfg.storage.history_capacity,
+    logRetentionDays: cfg.storage.log_retention_days,
     dbPath: path.join(dataDir, "meowsev.db"),
   });
   const store = new MemeStore(resolvePath(cfg.features.meme_config, cfg.baseDir), resolvePath(cfg.features.meme_dir, cfg.baseDir));

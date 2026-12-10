@@ -15,7 +15,7 @@ try {
   const raw = (await Bun.stdin.text()).trim();
   const payload = raw ? JSON.parse(raw) : {};
   const cfg = loadConfig(process.env.MEOWSEV_CONFIG);
-  const out = await tool.run(payload.args ?? {}, cfg);
+  const out = await tool.run(payload.args ?? {}, cfg, { sessionId: String(payload.session_id ?? process.env.YOMI_SESSION_ID ?? "") });
   process.stdout.write(out + "\n");
   process.exit(0);
 } catch (e) {

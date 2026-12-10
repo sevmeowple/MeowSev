@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { InboundMessage } from "../adapter/types";
+import { migrateChatLog, searchMessages, type SearchOptions, type SearchResult } from "./search";
 
 export interface HistoryLine {
   time: number;
@@ -16,6 +17,8 @@ export interface ChatHistoryOptions {
   capacity?: number;
   /** SQLite 文件路径，":memory:" 表示纯内存（测试用）。默认 ":memory:" */
   dbPath?: string;
+  /** 长期聊天归档（chat_log，供 meow_message_search 检索）保留天数，0 = 永久。默认 365 */
+  logRetentionDays?: number;
 }
 
 interface Row {
@@ -33,6 +36,7 @@ interface Row {
  *
  * 数据存在 SQLite（bun:sqlite）里：
  * - chat_history：每条聊天一行，自增 id 决定先后顺序
+ * - chat_log：长期归档（含「喵喵 xxx」命令消息），不受 capacity / reset 影响，只用于检索（见 search.ts）。
  * - chat_history_cursor：每个会话一个「已消费」游标（consumed_id = 上次 takeSince 时该会话最后一条的 id），
  *   所以重启后 takeSince 仍然只返回上次 AI 回复之后的新消息。
  */
@@ -49,6 +53,11 @@ export class ChatHistory {
   private qSetCursor;
   private qDelRows;
   private qDelCursor;
+  private qLog;
+  private logRetentionDays: number;
+  private lastLogPrune = 0;
+  /** FTS5 trigram 是否可用（不可用时检索退回 LIKE） */
+  readonly ftsAvailable: boolean;
 
   constructor(opts: number | ChatHistoryOptions = {}) {
     const o: ChatHistoryOptions = typeof opts === "number" ? { capacity: opts } : opts;
@@ -74,6 +83,12 @@ export class ChatHistory {
         consumed_id INTEGER NOT NULL DEFAULT 0
       );
     `);
+    this.logRetentionDays = Math.max(0, Math.floor(o.logRetentionDays ?? 365));
+    this.ftsAvailable = migrateChatLog(this.db);
+    this.qLog = this.db.query(
+      "INSERT INTO chat_log (session_key, time, user_id, user_name, text, from_bot) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    this.pruneLog();
     this.qInsert = this.db.query(
       "INSERT INTO chat_history (session_key, time, user_id, user_name, text, from_bot) VALUES (?, ?, ?, ?, ?, ?)",
     );
@@ -102,11 +117,33 @@ export class ChatHistory {
   private pushTx = (key: string, line: HistoryLine) =>
     this.db.transaction(() => {
       this.qInsert.run(key, line.time, line.userId, line.userName, line.text, line.fromBot ? 1 : 0);
+      this.qLog.run(key, line.time, line.userId, line.userName, line.text, line.fromBot ? 1 : 0);
       this.qPrune.run(key, this.capacity);
     })();
 
+  /** 删除超过保留期的归档（启动时 + 每天最多一次） */
+  private pruneLog() {
+    if (!this.logRetentionDays) return;
+    const nowMs = Date.now();
+    if (nowMs - this.lastLogPrune < 24 * 3600 * 1000) return;
+    this.lastLogPrune = nowMs;
+    this.db.query("DELETE FROM chat_log WHERE time < ?").run(Math.floor(nowMs / 1000) - this.logRetentionDays * 86400);
+  }
+
   push(key: string, line: HistoryLine) {
     this.pushTx(key, line);
+    this.pruneLog();
+  }
+
+  /** 只写进长期归档、不进 AI 上下文（命令消息：对上下文没用，但「谁说过」检索要能搜到） */
+  archiveMessage(key: string, msg: InboundMessage) {
+    if (!msg.text) return;
+    this.qLog.run(key, msg.time, msg.userId, msg.userName, msg.text, 0);
+  }
+
+  /** 在某个会话的归档里检索 */
+  search(key: string, opts: SearchOptions): SearchResult {
+    return searchMessages(this.db, key, opts);
   }
 
   pushMessage(key: string, msg: InboundMessage) {

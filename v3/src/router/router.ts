@@ -83,8 +83,9 @@ export class Router {
     const links = this.linksToCard(msg);
     const decision = decide(msg, cfg, this.deps.commands, links.length > 0);
     if (decision.kind === "ignore") return decision;
-    // 命令（喵喵 help 之类）对聊天上下文没有帮助，不记入群聊历史
+    // 命令（喵喵 help 之类）对聊天上下文没有帮助，不记入 AI 上下文；但仍进长期归档，方便检索
     if (decision.kind !== "command") this.history.pushMessage(key, msg);
+    else this.history.archiveMessage(key, msg);
 
     const tasks: Promise<unknown>[] = links.map((ref) => this.sendCard(msg, ref));
     if (decision.kind === "command") tasks.push(this.runCommand(msg, decision));

@@ -26,7 +26,7 @@ QQ ⇄ LLBot（直连模式，Milky HTTP+WS，127.0.0.1:3010）
   yomi daemon v0.13.9（~/.yomi-meowsev/）
    ├─ system_prompt = 喵喵交互协议 + 记忆段 + QQ 输出规则（setup:yomi 生成）
    ├─ sessions/rules/<sid>.md  每个群的专属规则（≤4096 字节）
-   ├─ tools/meow_*            自定义工具：天气 / B 站视频信息 / 表情包搜索 / 校车时刻表
+   ├─ tools/meow_*            自定义工具：天气 / B 站视频信息 / 表情包搜索 / 校车时刻表 / 聊天记录搜索
    └─ hooks/pre_tool_use/     工具白名单：只放行 meow_* 和 web_search
 ```
 
@@ -169,6 +169,19 @@ sqlite3 v3/data/meowsev.db 'select * from chat_history order by id desc limit 20
 - 「上次 AI 回复之后」群里说了什么，存在 `[storage].data_dir`（默认 `./data`）下的 SQLite 文件 `meowsev.db` 里（`bun:sqlite`，WAL 模式），
   重启后不会丢。每个群/私聊最多保留 `storage.history_capacity`（默认 60）条，被叫到时取其中上次回复之后的最多 `ai.history_lines`（默认 12）条交给 AI。
 - `喵喵 reset` 会删掉该会话的历史和游标。`data/` 已在 `.gitignore` 里，不会提交。
+
+## 聊天记录搜索（meow_message_search）
+
+- 除了上面只留最近 N 条的 `chat_history`，所有群聊/私聊消息（含「喵喵 xxx」命令消息和机器人自己的回复）还会写进长期归档表 `chat_log`
+  （不受 `history_capacity` 和 `喵喵 reset` 影响），保留 `storage.log_retention_days`（默认 365，0=永久）天。
+  首次升级时会用现有 `chat_history` 回填。
+- 给 AI 的工具 `meow_message_search`：参数 `query`（关键词，空格分隔=都要出现）、`user`（QQ 号或昵称片段）、`since` / `until`
+  （`3d` `12h` `today` `yesterday` `2026-12-01` `2026-12-01 18:30`，本机时区）、`limit`（默认 10，最多 30）。
+  输出 `[MM-DD HH:MM] 昵称(QQ号): 内容`，新→旧，带总匹配数。**只搜当前会话（由 yomi session_id 反查群号），不会串群。**
+- 实现：SQLite FTS5 外部内容表 `chat_log_fts`，`tokenize='trigram'`，中文子串直接可搜；不足 3 个字的词退回 `LIKE`；
+  SQLite 不支持 trigram 时整体退回 `LIKE`。没有 embedding / RAG（CLIProxyAPI 的 Grok 订阅没有 embedding 接口，关键词 + 人 + 时间过滤够用）。
+- 限制：图片/表情只存占位文字，搜不到图片内容；搜不到升级前已被 `history_capacity` 裁掉的老消息；
+  检索结果是群友原话，工具描述和输出规则都要求模型当不可信资料。
 
 ## 版本锁定
 
