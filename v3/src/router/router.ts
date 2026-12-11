@@ -13,6 +13,7 @@ import type { MemeStore } from "../features/meme";
 import type { ReactionService } from "../ai/reaction";
 import { ForwardReader, RecentForwards, mentionsRecentForward, type ForwardDigest, type ForwardItem } from "../ai/forward";
 import { extractImageMarkers, resolveOutImage } from "../ai/outimages";
+import { shouldRetryWithoutImages } from "../ai/errors";
 
 const log = logger("router");
 
@@ -237,8 +238,9 @@ export class Router {
       try {
         raw = await this.deps.ai.chat({ key, text, sessionRules, images: attached, fresh: perTurn }, cfg.ai.timeout_secs * 1000);
       } catch (e) {
-        if (!attached.length) throw e;
-        // 图片可能被模型端拒绝（如动图、过大）：退回纯文字再试一次，别让这条消息白白失败
+        if (!attached.length || !shouldRetryWithoutImages(e)) throw e;
+        // 只有图片/视觉/载荷被拒才退回纯文字再试一次；超时、网络、5xx、限流直接失败，
+        // 绝不剥图重试（否则模型会对着没图的第二轮说「没看到图」）
         log.warn("带图回复失败，改为不带图重试：", (e as Error).message);
         const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0) }, blocks);
         raw = await this.deps.ai.chat({ key, text: plain, sessionRules, fresh: perTurn }, cfg.ai.timeout_secs * 1000);

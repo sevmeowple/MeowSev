@@ -258,7 +258,7 @@ describe("turn 文本里的图片说明", () => {
 });
 
 describe("YomiBackend 带图", () => {
-  test("用 send_message 的 image_url data URL，参数走 stdin", async () => {
+  test("非 unix:// socket 无法直连时：send_message 的 image_url data URL 走 stdin（小载荷）", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "meow-yomi-img-"));
     const file = path.join(dir, "a.png");
     writeFileSync(file, PNG);
@@ -274,7 +274,7 @@ describe("YomiBackend 带图", () => {
       if (args[2] === "send_message") { sent = true; return ok(null); }
       return ok(null);
     };
-    const b = new YomiBackend({ bin: "yomi", config: "/c", socket: "unix:///s", dataDir: path.join(dir, "y"), workDir: path.join(dir, "w"), mapFile: path.join(dir, "m.json"), pollIntervalMs: 1, exec });
+    const b = new YomiBackend({ bin: "yomi", config: "/c", socket: "ws://127.0.0.1:1", dataDir: path.join(dir, "y"), workDir: path.join(dir, "w"), mapFile: path.join(dir, "m.json"), pollIntervalMs: 1, exec });
     const reply = await b.chat({ key: "g", text: "看图", images: [{ path: file, mime: "image/png" }] }, 3000);
     expect(reply).toBe("一张图");
     const send = calls.find((c) => c.args[2] === "send_message")!;

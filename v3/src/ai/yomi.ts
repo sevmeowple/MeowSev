@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "
 import path from "node:path";
 import type { AiBackend, AiTurn } from "./types";
 import { logger } from "../log";
+import { AiNoReplyError, AiTimeoutError } from "./errors";
+import { WIRE_MAX_FRAME, unixSocketPath, wireCall, type WireCall } from "./wire";
 
 const log = logger("yomi");
 
@@ -26,7 +28,14 @@ export interface YomiOptions {
   pollIntervalMs?: number;
   /** 可注入，测试用 */
   exec?: Exec;
+  /** 直连 daemon 的 wire 调用（带图 send_message 用）；默认按 socket 自动建立，非 unix:// 时为空 */
+  wire?: WireCall;
 }
+
+/** `yomi rpc` 从 stdin 读 PARAMS 实测在 409,600 字节处硬截断（yomi 0.13.9 二进制自身的限制） */
+export const YOMI_RPC_STDIN_CAP = 409600;
+/** 单帧 8 MiB 上限里给 JSON 外壳和文本留的余量，图片 base64 总量不超过这个预算 */
+export const IMAGE_BASE64_BUDGET = WIRE_MAX_FRAME - 256 * 1024;
 
 export interface ExecResult {
   code: number;
@@ -87,11 +96,14 @@ export function pickReply(messages: YomiMessage[], count: number): string | null
 export class YomiBackend implements AiBackend {
   readonly name = "yomi";
   private exec: Exec;
+  private wire?: WireCall;
   private map: Record<string, string> = {};
   private queues = new Map<string, Promise<unknown>>();
 
   constructor(private opts: YomiOptions) {
     this.exec = opts.exec ?? bunExec(opts.bin);
+    const sp = unixSocketPath(opts.socket);
+    this.wire = opts.wire ?? (sp ? (m, p, t) => wireCall(sp, m, p, t) : undefined);
     if (existsSync(opts.mapFile)) {
       try {
         this.map = JSON.parse(readFileSync(opts.mapFile, "utf8"));
@@ -183,20 +195,44 @@ export class YomiBackend implements AiBackend {
 
   /**
    * 把一轮用户消息送进会话。纯文本走 `session send`；带图片时用 `send_message` RPC 的
-   * content blocks（text + OpenAI 风格 image_url data URL）。base64 可能很大，所以参数走 stdin，
-   * 不放命令行（macOS 的 ARG_MAX 只有 1MB）。daemon 会把图片落盘成 asset，会话历史里不膨胀。
+   * content blocks（text + OpenAI 风格 image_url data URL）。
+   * 带图请求不能走 `yomi rpc`：它从 stdin 读 PARAMS 在 409,600 字节处截断（实测，yomi 二进制自身限制），
+   * 命令行参数又受 ARG_MAX 限制，所以直连 daemon 的 unix socket（wire 帧上限 8 MiB）。
+   * 图片 base64 总量超过帧预算时，后面的图片（优先级低）丢弃并在文本里注明，不让整轮失败。
+   * daemon 会把图片落盘成 asset，会话历史里不膨胀。
    */
   private async deliver(sid: string, turn: AiTurn): Promise<void> {
     if (!turn.images?.length) {
       await this.cli(["session", "send", "-s", sid], turn.text);
       return;
     }
-    const blocks: unknown[] = [{ type: "text", text: turn.text }];
+    const parts: { mime: string; b64: string }[] = [];
+    let used = 0;
+    let dropped = 0;
     for (const img of turn.images) {
       const b64 = readFileSync(img.path).toString("base64");
-      blocks.push({ type: "image_url", image_url: { url: `data:${img.mime};base64,${b64}` } });
+      const cost = b64.length + img.mime.length + 40;
+      if (used + cost > IMAGE_BASE64_BUDGET) {
+        dropped++;
+        continue;
+      }
+      used += cost;
+      parts.push({ mime: img.mime, b64 });
     }
-    await this.cli(["rpc", "--compact", "send_message"], JSON.stringify({ session_id: sid, blocks }), 60000);
+    if (dropped) log.warn(`图片总体积超过 wire 帧预算（${Math.round(IMAGE_BASE64_BUDGET / 1024 / 1024)}MB），丢弃 ${dropped} 张`);
+    const text = dropped ? `${turn.text}\n（另有 ${dropped} 张图片因体积过大没能附带）` : turn.text;
+    const blocks: unknown[] = [{ type: "text", text }];
+    for (const p of parts) blocks.push({ type: "image_url", image_url: { url: `data:${p.mime};base64,${p.b64}` } });
+    const params = { session_id: sid, blocks };
+    if (this.wire) {
+      await this.wire("send_message", params, 60000);
+      return;
+    }
+    const json = JSON.stringify(params);
+    if (Buffer.byteLength(json) > YOMI_RPC_STDIN_CAP) {
+      throw new Error(`带图请求 ${Buffer.byteLength(json)} 字节，超过 yomi rpc stdin 上限 ${YOMI_RPC_STDIN_CAP}，且 socket 不是 unix:// 无法直连`);
+    }
+    await this.cli(["rpc", "--compact", "send_message"], json, 60000);
   }
 
   /** 同一个会话的请求串行执行 */
@@ -251,11 +287,11 @@ export class YomiBackend implements AiBackend {
         if (reply) return reply;
         // 刚发出去时 daemon 可能还没开始跑（phase 仍是 idle）；连续多次 idle 且无回复才算失败
         if (msgs.length > count && ++idleWithoutReply >= 5) {
-          throw new Error("yomi 本轮结束但没有文字回复（可能是模型调用失败，见 yomi 日志）");
+          throw new AiNoReplyError("yomi 本轮结束但没有文字回复（可能是模型调用失败，见 yomi 日志）");
         }
       }
       await this.cli(["session", "cancel", "-s", sid]).catch(() => {});
-      throw new Error(`yomi 回复超时（${Math.round(timeoutMs / 1000)}s）`);
+      throw new AiTimeoutError(`yomi 回复超时（${Math.round(timeoutMs / 1000)}s）`);
     });
   }
 

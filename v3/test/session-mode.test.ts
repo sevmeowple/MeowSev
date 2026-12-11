@@ -24,7 +24,7 @@ class FakeAi implements AiBackend {
   async ping() { return true; }
   async chat(turn: AiTurn) {
     this.turns.push(turn);
-    if (this.fail?.(turn, this.turns.length)) throw new Error("model rejected");
+    if (this.fail?.(turn, this.turns.length)) throw new Error("model rejected image");
     return this.answer;
   }
   async reset(key: string) { this.resets.push(key); return true; }
