@@ -6,7 +6,7 @@ import { fetchReadable, formatReadable } from "../features/webfetch";
 import { BROWSER_ACTIONS, LENS_ENGINES, runBrowserAction } from "../features/superbrowser";
 import { formatWeather, getWeather } from "../features/weather";
 import { formatVideoCard, getVideo, resolveShortUrl } from "../features/bilibili";
-import { MemeStore } from "../features/meme";
+import { MemeStore, queryTerms, saveMeme } from "../features/meme";
 import { staticBusImage } from "../features/bus";
 import { formatImageResults, searchImages, IMAGE_SEARCH_DEFAULT_LIMIT, IMAGE_SEARCH_MAX_LIMIT } from "../features/imagesearch";
 import { cleanupImages } from "../ai/images";
@@ -68,6 +68,9 @@ export function resolveTurnImage(cfg: AppConfig, ctx: ToolContext, image: unknow
   });
 }
 
+const MEME_SEARCH_CAP = 20;
+const MEME_LIST_CAP = 30;
+
 export const TOOL_SPECS: ToolSpec[] = [
   {
     name: "meow_weather",
@@ -103,16 +106,51 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: "meow_meme_search",
-    desc: "在表情包库里搜索可以发的表情包，返回 id 列表。回复时写 [meme:<id>] 即可发送图片。query 为空返回全部。",
+    desc: "在表情包库里搜索可以发的表情包，返回 id 列表。回复时单独写 [meme:<id>] 即可把它作为图片发出去。query 可以写心情/场景关键词（可多个，空格分隔，命中任意一个即可）；留空或写 * 列出库里的表情包（最多 30 个）。",
     schema: {
       type: "object",
-      properties: { query: { type: "string", description: "关键词或分类，如 哭、开心" } },
+      properties: { query: { type: "string", description: "心情/场景关键词，如 无语、笑死、卖萌；留空或 * 列出全部" } },
     },
     async run(args, cfg) {
       const store = new MemeStore(resolvePath(cfg.features.meme_config, cfg.baseDir), resolvePath(cfg.features.meme_dir, cfg.baseDir));
-      const list = store.find(args?.query ? String(args.query) : undefined, { aiOnly: true }).slice(0, 20);
-      if (!list.length) return "没有找到可用的表情包（只有 allowAI = true 的表情包可以由 AI 发送）";
-      return list.map((m) => `${m.id}: ${m.name} — ${m.description}${m.keywords?.length ? `（${m.keywords.join("/")}）` : ""}`).join("\n");
+      const query = args?.query ? String(args.query) : undefined;
+      const all = store.find(query, { aiOnly: true });
+      const cap = queryTerms(query).length ? MEME_SEARCH_CAP : MEME_LIST_CAP;
+      const list = all.slice(0, cap);
+      if (!list.length) return query && queryTerms(query).length ? `没有找到匹配「${query.slice(0, 30)}」的表情包，可以换个关键词，或留空列出全部` : "表情包库里还没有可用的表情包（只有 allowAI = true 的可以由 AI 发送），这次就别发表情包了";
+      const lines = list.map((m) => `${m.id}: ${m.name}${m.description ? ` — ${m.description}` : ""}${m.keywords?.length ? `（${m.keywords.join("/")}）` : ""}`);
+      if (all.length > list.length) lines.push(`…共 ${all.length} 个，只显示前 ${list.length} 个；可以换个关键词缩小范围`);
+      return lines.join("\n");
+    },
+  },
+  {
+    name: "meow_meme_save",
+    tier: "super",
+    desc: "把一张图存进表情包库（仅管理员）。image 填 [图片编号…] 里的 6 位编号（可以是对方发的图、引用/回复的图或转发里的图；省略则用本轮最近一张）。tags 写好搜的心情/场景关键词，description 写一句话描述。存好后所有人聊天时都能通过 meow_meme_search 找到并用 [meme:<id>] 发送，不需要重启。id 已存在时必须 overwrite=true 才会覆盖。",
+    schema: {
+      type: "object",
+      properties: {
+        tags: { type: "array", items: { type: "string" }, description: "心情/场景关键词，如 [\"无语\",\"笑死\",\"卖萌\"]（也可以传逗号分隔的字符串）" },
+        description: { type: "string", description: "一句话描述这张表情包的内容和语气" },
+        id: { type: "string", description: "可选，表情包 id（字母/数字/下划线/连字符/汉字，≤48 字符）；省略则自动生成" },
+        name: { type: "string", description: "可选，短名字（≤24 字符）；省略则取描述前几个字" },
+        image: { type: "string", description: "可选，[图片编号…] 里的 6 位编号；省略则用本轮最近一张图" },
+        overwrite: { type: "boolean", description: "id 已存在时是否覆盖（更新图片/标签），默认 false" },
+      },
+      required: ["tags"],
+    },
+    async run(args, cfg, ctx) {
+      const img = resolveTurnImage(cfg, ctx, args?.image);
+      const r = saveMeme(resolvePath(cfg.features.meme_config, cfg.baseDir), resolvePath(cfg.features.meme_dir, cfg.baseDir), {
+        id: args?.id === undefined || args?.id === null ? undefined : String(args.id),
+        name: args?.name === undefined || args?.name === null ? undefined : String(args.name),
+        description: args?.description === undefined || args?.description === null ? undefined : String(args.description),
+        tags: args?.tags,
+        data: img.data,
+        overwrite: args?.overwrite === true,
+      });
+      const m = r.meme;
+      return `${r.overwritten ? "已更新" : "已保存"}表情包 ${m.id}（${m.name}，${(m.keywords ?? []).join("/")}）。现在所有人聊天时都可以用 [meme:${m.id}] 发送它。`;
     },
   },
   {

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { ChatAdapter, InboundMessage, OutSegment } from "../adapter/types";
 import type { AppConfig } from "../config";
 import { isAdminSender } from "../config";
@@ -288,7 +289,9 @@ export class Router {
       const meme = memeIds.length && store ? store.byId(memeIds[0]) : undefined;
       if (meme?.allowAI) {
         try {
-          segs.push({ type: "image", file: store!.imagePath(meme), summary: meme.name });
+          const file = store!.imagePath(meme);
+          if (existsSync(file)) segs.push({ type: "image", file, summary: meme.name });
+          else log.warn(`表情包文件不存在，已跳过：${meme.id} @ ${key}`);
         } catch {}
       }
       let netImages = 0;

@@ -111,9 +111,9 @@ xiaoheihe = true
 dedupe_secs = 300
 
 [features]
-# 表情包：兼容旧版 memes.toml（[[memes]] 列表）与图片目录
-meme_config = "../Server/memes.toml"
-meme_dir = "../Server/public/meme"
+# 表情包：memes.toml（[[memes]] 列表，兼容旧版格式）与图片目录；默认放在 data/memes/（git 忽略）。super 通道的 meow_meme_save 往这里写，改动后所有进程自动热加载
+meme_config = "data/memes/memes.toml"
+meme_dir = "data/memes/img"
 # 校车图片（v2-refactor 分支里已有的图片）
 bus_image = "../Server/bus.jpg"
 gx_bus_image = "../Server/src/data/ustc/gxbus.png"

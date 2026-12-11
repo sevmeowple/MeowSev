@@ -453,6 +453,6 @@ describe("meow_browser 工具：图片编号只能取本会话的（super 映射
     const s = tool().schema as any;
     expect(s.required).toEqual(["action"]);
     expect(Object.keys(s.properties)).toEqual(expect.arrayContaining(["action", "url", "image", "crop", "engine"]));
-    expect(TOOL_SPECS.filter((t) => t.tier === "super").map((t) => t.name).sort()).toEqual(["meow_browser", "meow_web_fetch"]);
+    expect(TOOL_SPECS.filter((t) => t.tier === "super").map((t) => t.name).sort()).toEqual(["meow_browser", "meow_meme_save", "meow_web_fetch"]);
   });
 });

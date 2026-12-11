@@ -100,7 +100,7 @@ export function buildTurnText(
 /** 把 AI 回复里的 [meme:<id>] 标记拆出来 */
 export function extractMemeMarkers(reply: string): { text: string; memeIds: string[] } {
   const memeIds: string[] = [];
-  const text = reply.replace(/\[meme:([\w.-]+)\]/g, (_, id) => {
+  const text = reply.replace(/\[meme:([\w\u4e00-\u9fff.-]+)\]/g, (_, id) => {
     memeIds.push(id);
     return "";
   });

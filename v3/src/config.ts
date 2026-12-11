@@ -174,8 +174,8 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
   persona: { master: "", self_qq: "", extra: "", groups: {} },
   links: { bilibili: true, xiaoheihe: true, dedupe_secs: 300 },
   features: {
-    meme_config: "../Server/memes.toml",
-    meme_dir: "../Server/public/meme",
+    meme_config: "data/memes/memes.toml",
+    meme_dir: "data/memes/img",
     bus_image: "../Server/bus.jpg",
     gx_bus_image: "../Server/src/data/ustc/gxbus.png",
     use_browser: true,
