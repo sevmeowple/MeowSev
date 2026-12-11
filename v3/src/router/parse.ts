@@ -19,7 +19,7 @@ export function parseCommand(text: string, prefixes: string[]): ParsedCommand | 
     if (!t.startsWith(prefix)) continue;
     const after = t.slice(prefix.length);
     // 「喵喵」后面紧跟图片/表情（QQ 里文字和图片是相邻的消息段，渲染出来没有空格）也算叫它
-    if (after.length && !/^\s/.test(after) && !/^\[(图片|动画表情|表情)\]/.test(after)) continue;
+    if (after.length && !/^\s/.test(after) && !/^(\[(图片|动画表情|表情)\]|\[聊天记录)/.test(after)) continue;
     const rest = after.trim();
     const parts = rest.length ? rest.split(/\s+/) : [];
     const [name = "", ...args] = parts;

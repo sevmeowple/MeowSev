@@ -41,6 +41,17 @@ keep_hours = 6          # 临时文件保留多久
 proxy = ""              # 直连下载失败后重试用的 HTTP 代理，如 "http://127.0.0.1:7890"（搜图 meow_image_search / 发图 meow_image_send 也用它）
 max_send_per_reply = 3  # AI 一条回复最多往群里发几张网络图片（meow_image_send 下载到 data_dir/out-images，keep_hours 后清理）
 
+# 合并转发（聊天合集）：被喵喵处理的消息里带转发、回复了一条转发、或问「上面那个聊天记录」时，
+# 才会向协议端取内容（普通群聊消息不会请求）。单个合集有条数 / 字数 / 层数上限，超出会截断并告诉模型。
+[ai.forward]
+enabled = true
+max_depth = 3           # 1 = 只读最外层；3 = 最外层 + 嵌套 2 层
+max_messages = 50       # 一轮最多读多少条消息（含嵌套）
+max_chars = 5000        # 一轮最多多少字（含嵌套）
+max_images = 3          # 最多附带几张转发里的图片（同时受 ai.images.max_per_turn 限制）
+timeout_secs = 10       # 向协议端取内容的超时
+recent_window_secs = 900  # 「看看上面那个聊天记录」最多回溯多少秒内出现过的转发
+
 [ai.yomi]
 bin = "~/.yomi-meowsev/bin/yomi"               # scripts/install-yomi.sh 安装的锁定版本；用 brew 版就写 "yomi"
 config = "~/.yomi-meowsev/config.toml"         # 由 `bun run setup:yomi` 生成

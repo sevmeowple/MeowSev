@@ -37,6 +37,19 @@ export interface AppConfig {
       /** AI 一条回复最多往群里发几张网络图片（meow_image_send 下载的） */
       max_send_per_reply: number;
     };
+    /** 读合并转发（聊天合集）：只在消息要交给 AI 时才向协议端取内容 */
+    forward: {
+      enabled: boolean;
+      /** 最大层数：1 = 只读最外层；3 = 外层 + 嵌套 2 层 */
+      max_depth: number;
+      max_messages: number;
+      max_chars: number;
+      /** 最多附带几张转发里的图片（还要受 ai.images.max_per_turn 限制） */
+      max_images: number;
+      timeout_secs: number;
+      /** 「看看上面那个聊天记录」这类话最多回溯多少秒内出现过的转发 */
+      recent_window_secs: number;
+    };
     model: {
       provider: string;
       endpoint: string;
@@ -92,6 +105,7 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
       socket: "unix://~/.yomi-meowsev/daemon.sock",
     },
     images: { enabled: true, max_per_turn: 4, max_mb: 10, timeout_secs: 15, keep_hours: 6, proxy: "", max_send_per_reply: 3 },
+    forward: { enabled: true, max_depth: 3, max_messages: 50, max_chars: 5000, max_images: 3, timeout_secs: 10, recent_window_secs: 900 },
     model: {
       provider: "openai",
       endpoint: "",
@@ -166,6 +180,11 @@ export function validateConfig(cfg: AppConfig): string[] {
     errors.push(`reaction.window_size 需为 1~50 的整数（当前: ${cfg.reaction.window_size}）`);
   }
   if (!(cfg.reaction.timeout_secs > 0)) errors.push(`reaction.timeout_secs 需为正数（当前: ${cfg.reaction.timeout_secs}）`);
+  for (const k of ["max_depth", "max_messages", "max_chars", "max_images", "recent_window_secs"] as const) {
+    const v = cfg.ai.forward[k];
+    if (!Number.isInteger(v) || v < (k === "max_images" ? 0 : 1)) errors.push(`ai.forward.${k} 需为${k === "max_images" ? "非负" : "正"}整数（当前: ${v}）`);
+  }
+  if (!(cfg.ai.forward.timeout_secs > 0)) errors.push(`ai.forward.timeout_secs 需为正数（当前: ${cfg.ai.forward.timeout_secs}）`);
   if (!cfg.bot.command_prefixes.length) errors.push("bot.command_prefixes 不能为空");
   if (cfg.qq.adapter !== "milky") errors.push(`不支持的 qq.adapter: ${cfg.qq.adapter}`);
   if (!/^https?:\/\//.test(cfg.qq.milky.base_url)) errors.push("qq.milky.base_url 需以 http(s):// 开头");

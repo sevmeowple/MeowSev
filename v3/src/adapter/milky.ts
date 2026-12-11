@@ -1,5 +1,5 @@
-import type { ChatAdapter, ChatTarget, MessageHandler, OutSegment } from "./types";
-import { parseMilkyEvent, toMilkySegments } from "./milkyParse";
+import type { ChatAdapter, ChatTarget, ForwardedNode, MessageHandler, OutSegment } from "./types";
+import { parseForwardedMessages, parseMilkyEvent, toMilkySegments } from "./milkyParse";
 import { logger } from "../log";
 
 const log = logger("milky");
@@ -48,16 +48,20 @@ export class MilkyAdapter implements ChatAdapter {
     return this.connected;
   }
 
-  async call<T = any>(api: string, params: Record<string, unknown> = {}): Promise<T> {
+  async call<T = any>(api: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.opts.accessToken) headers.Authorization = `Bearer ${this.opts.accessToken}`;
     const res = await this.fetchImpl(`${this.base}/api/${api}`, {
       method: "POST",
       headers,
       body: JSON.stringify(params),
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
     if (res.status === 401) throw new MilkyApiError(api, 401, "鉴权失败：检查 qq.milky.access_token");
     if (res.status === 404) throw new MilkyApiError(api, 404, "协议端不支持该 API");
+    if (res.status >= 500 && !(res.headers.get("content-type") ?? "").includes("json")) {
+      throw new MilkyApiError(api, res.status, `HTTP ${res.status}`);
+    }
     const body = (await res.json()) as { status: string; retcode: number; data?: T; message?: string };
     if (body.status !== "ok") throw new MilkyApiError(api, body.retcode, body.message ?? "unknown error");
     return body.data as T;
@@ -143,6 +147,16 @@ export class MilkyAdapter implements ChatAdapter {
       reaction_type: reactionType,
       is_add: isAdd,
     });
+  }
+
+  /**
+   * 取合并转发（聊天合集）里的消息：POST /api/get_forwarded_messages {forward_id}
+   * → data.messages[] = {message_seq, sender_name, avatar_url, time, segments[]}。
+   * 失败（超时 / retcode≠0 / 过期的 forward_id）会抛错，由调用方降级。
+   */
+  async getForwardedMessages(forwardId: string, timeoutMs = 10000): Promise<ForwardedNode[]> {
+    const data = await this.call<{ messages?: unknown }>("get_forwarded_messages", { forward_id: forwardId }, timeoutMs);
+    return parseForwardedMessages(data?.messages);
   }
 
   async send(target: ChatTarget, segments: OutSegment[]): Promise<void> {

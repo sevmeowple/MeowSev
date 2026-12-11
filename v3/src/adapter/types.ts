@@ -10,6 +10,28 @@ export interface ChatTarget {
   chatId: string;
 }
 
+/** 合并转发（聊天合集）的引用：只有标题/预览，内容要用 forward id 再去协议端取 */
+export interface ForwardRef {
+  id: string;
+  title: string;
+  /** 协议端给的预览行（通常是前几条「昵称: 内容」） */
+  preview: string[];
+  summary: string;
+}
+
+/** 合并转发里的一条消息（已转成平台无关的形态） */
+export interface ForwardedNode {
+  senderName: string;
+  /** Unix 秒；协议端没给则为 0 */
+  time: number;
+  /** 纯文本（图片 [图片]，嵌套转发 [聊天记录「标题」]） */
+  text: string;
+  /** 这条消息里的图片临时 URL（不含动画表情） */
+  imageUrls: string[];
+  /** 这条消息里嵌套的合并转发 */
+  forwards: ForwardRef[];
+}
+
 export interface InboundMessage extends ChatTarget {
   platform: string;
   /** 协议端的消息序号/ID（用于回复引用） */
@@ -28,6 +50,12 @@ export interface InboundMessage extends ChatTarget {
   quotedText?: string;
   /** 被回复消息里的图片临时 URL（如果有） */
   quotedImageUrls?: string[];
+  /** 这条消息里的合并转发（聊天合集） */
+  forwards?: ForwardRef[];
+  /** 被回复消息里的合并转发（协议端能取到被回复消息内容时才有） */
+  quotedForwards?: ForwardRef[];
+  /** 被回复消息的序号（用来在近期转发记录里兜底查找） */
+  replyToMessageId?: string;
   time: number;
 }
 
@@ -51,6 +79,8 @@ export interface ChatAdapter {
    * 给群消息贴表情（仅群聊）。reaction：face 为 QQ 表情 ID（如 "76"），emoji 为 Unicode 码点十进制字符串（如 "128077"）。
    * 协议端不支持时可不实现。
    */
+  /** 取合并转发里的消息（含嵌套转发的引用）；协议端不支持时可不实现。失败应抛错。 */
+  getForwardedMessages?(forwardId: string, timeoutMs?: number): Promise<ForwardedNode[]>;
   sendGroupReaction?(groupId: string, messageSeq: number, reaction: string, reactionType: "face" | "emoji", isAdd?: boolean): Promise<void>;
 }
 

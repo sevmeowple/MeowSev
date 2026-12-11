@@ -14,6 +14,7 @@ import type { AiBackend } from "./ai/types";
 import { setBrowserEnabled } from "./features/browser";
 import { ChatHistory } from "./ai/history";
 import { cleanupImages, collectTurnImages } from "./ai/images";
+import { DEFAULT_FORWARD_LIMITS, ForwardReader } from "./ai/forward";
 import { ReactionService, ReactionStore } from "./ai/reaction";
 import { OUT_IMAGES_DIRNAME } from "./ai/outimages";
 
@@ -65,7 +66,7 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
   const imgCfg = cfg.ai.images;
   const imageDir = path.join(dataDir, "images");
   const fetchImages = imgCfg.enabled
-    ? async (own: string[], quoted: string[]) => {
+    ? async (own: string[], quoted: string[], forwarded: string[] = []) => {
         cleanupImages(imageDir, imgCfg.keep_hours * 3600 * 1000);
         return collectTurnImages(own, quoted, {
           dir: imageDir,
@@ -73,7 +74,7 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
           maxCount: imgCfg.max_per_turn,
           timeoutMs: imgCfg.timeout_secs * 1000,
           proxy: imgCfg.proxy || undefined,
-        });
+        }, forwarded);
       }
     : undefined;
   const outImagesDir = path.join(dataDir, OUT_IMAGES_DIRNAME);
@@ -83,6 +84,18 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
   const reaction = cfg.reaction.enabled
     ? new ReactionService({ config: cfg, store: new ReactionStore(history.database, cfg.reaction.window_size), adapter })
     : undefined;
+  const fwdCfg = cfg.ai.forward;
+  const forwardReader =
+    fwdCfg.enabled && adapter.getForwardedMessages
+      ? new ForwardReader((id, ms) => adapter.getForwardedMessages!(id, ms), {
+          ...DEFAULT_FORWARD_LIMITS,
+          maxDepth: fwdCfg.max_depth,
+          maxMessages: fwdCfg.max_messages,
+          maxChars: fwdCfg.max_chars,
+          maxImages: Math.min(fwdCfg.max_images, imgCfg.max_per_turn),
+          timeoutMs: fwdCfg.timeout_secs * 1000,
+        })
+      : undefined;
   const router = new Router({
     config: cfg,
     adapter,
@@ -91,6 +104,7 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
     memes,
     outImagesDir,
     fetchImages,
+    forwardReader,
     renderCard: (ref) => renderLinkCard(ref, { shotsDir: path.join(dataDir, "shots"), useBrowser: cfg.features.use_browser }),
     history,
     reaction,

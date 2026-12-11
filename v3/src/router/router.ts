@@ -11,6 +11,7 @@ import { extractLinks, type LinkRef } from "./links";
 import { logger } from "../log";
 import type { MemeStore } from "../features/meme";
 import type { ReactionService } from "../ai/reaction";
+import { ForwardReader, RecentForwards, mentionsRecentForward, type ForwardDigest, type ForwardItem } from "../ai/forward";
 import { extractImageMarkers, resolveOutImage } from "../ai/outimages";
 
 const log = logger("router");
@@ -24,7 +25,9 @@ export interface RouterDeps {
   renderCard?: (ref: LinkRef) => Promise<OutSegment[] | null>;
   now?: () => number;
   /** 取图（下载到临时目录）；不传则不带图。只在消息要交给 AI 时调用 */
-  fetchImages?: (own: string[], quoted: string[]) => Promise<TurnImages>;
+  fetchImages?: (own: string[], quoted: string[], forwarded?: string[]) => Promise<TurnImages>;
+  /** 读合并转发（聊天合集）内容；不传则只看到 [聊天记录] 占位。只在消息要交给 AI 时才会用 */
+  forwardReader?: Pick<ForwardReader, "read">;
   /** AI 发图（meow_image_send）的落盘目录 data_dir/out-images；不传则忽略 [img:…] 标记（标记仍会从文字里去掉） */
   outImagesDir?: string;
   /** 群聊历史（默认纯内存 SQLite，应用装配时传入 data_dir/meowsev.db） */
@@ -68,6 +71,8 @@ export class Router {
   readonly history: ChatHistory;
   private cardSeen = new Map<string, number>();
   private lastAi = new Map<string, number>();
+  /** 近期出现过的合并转发（只登记引用，不请求协议端） */
+  private recentForwards = new RecentForwards();
 
   constructor(private deps: RouterDeps) {
     this.history = deps.history ?? new ChatHistory(60);
@@ -92,6 +97,7 @@ export class Router {
     // 贴表情计数：只统计通过了屏蔽/白名单检查的群消息；不阻塞路由（内部异步，永不抛错）
     if (msg.scene === "group") this.deps.reaction?.onGroupMessage(msg);
     // 命令（喵喵 help 之类）对聊天上下文没有帮助，不记入 AI 上下文；但仍进长期归档，方便检索
+    if (msg.forwards?.length) this.recentForwards.record(key, msg.messageId, msg.time, msg.forwards);
     if (decision.kind !== "command") this.history.pushMessage(key, msg);
     else this.history.archiveMessage(key, msg);
 
@@ -156,6 +162,35 @@ export class Router {
     }
   }
 
+  /**
+   * 这一轮要读哪些合并转发：
+   * 1. 当前消息自带的（私聊直接发给机器人 / 转发 + @）
+   * 2. 被回复消息里的（协议端没带出被回复内容时，用近期登记兜底）
+   * 3. 以上都没有时，话里像是在指「上面那个聊天记录」才取最近一条
+   */
+  private async readForwards(msg: InboundMessage, key: string, content: string): Promise<ForwardDigest | undefined> {
+    const reader = this.deps.forwardReader;
+    if (!reader || !this.deps.config.ai.forward.enabled) return undefined;
+    const items: ForwardItem[] = (msg.forwards ?? []).map((ref) => ({ source: "current", ref }));
+    let quoted = msg.quotedForwards ?? [];
+    if (!quoted.length && msg.replyToMessageId) quoted = this.recentForwards.byMessageId(key, msg.replyToMessageId);
+    items.push(...quoted.map((ref): ForwardItem => ({ source: "quoted", ref })));
+    if (!items.length && !msg.replyToMessageId && mentionsRecentForward(`${content} ${msg.text}`)) {
+      const recent = this.recentForwards.latest(key, msg.time, this.deps.config.ai.forward.recent_window_secs, msg.messageId);
+      items.push(...recent.map((ref): ForwardItem => ({ source: "recent", ref })));
+    }
+    if (!items.length) return undefined;
+    try {
+      const digest = await reader.read(items);
+      const failed = digest.blocks.filter((b) => b.error !== undefined).length;
+      log.info(`读取合并转发 ${digest.blocks.length} 个（${digest.blocks.map((b) => `${b.source}:${b.messages}条${b.truncated ? "·截断" : ""}`).join(" ")}）${failed ? `，${failed} 个失败` : ""} @ ${key}`);
+      return digest;
+    } catch (e) {
+      log.warn("读取合并转发出错，按没有处理：", (e as Error).message);
+      return undefined;
+    }
+  }
+
   private async runAi(msg: InboundMessage, content: string) {
     const cfg = this.deps.config;
     if (!cfg.ai.enabled || !this.deps.ai) return;
@@ -168,17 +203,22 @@ export class Router {
     const history = this.history.takeSince(key, cfg.ai.history_lines, true);
     const wantOwn = msg.imageUrls ?? [];
     const wantQuoted = msg.quotedImageUrls ?? [];
+    const fwd = await this.readForwards(msg, key, content);
+    const wantFwd = fwd?.imageUrls ?? [];
     let imgs: TurnImages | undefined;
-    if (cfg.ai.images.enabled && this.deps.fetchImages && wantOwn.length + wantQuoted.length > 0) {
+    if (cfg.ai.images.enabled && this.deps.fetchImages && wantOwn.length + wantQuoted.length + wantFwd.length > 0) {
       try {
-        imgs = await this.deps.fetchImages(wantOwn, wantQuoted);
+        imgs = await this.deps.fetchImages(wantOwn, wantQuoted, wantFwd);
       } catch (e) {
         log.warn("取图失败，按纯文字处理：", (e as Error).message);
       }
     }
-    const attached = imgs ? [...imgs.own, ...imgs.quoted] : [];
-    const imgInfo = imgs ? { own: imgs.own.length, quoted: imgs.quoted.length, skipped: imgs.skipped } : undefined;
-    const text = buildTurnText(msg, content, history, imgInfo);
+    const attached = imgs ? [...imgs.own, ...imgs.quoted, ...(imgs.forwarded ?? [])] : [];
+    const imgInfo = imgs
+      ? { own: imgs.own.length, quoted: imgs.quoted.length, forwarded: imgs.forwarded?.length ?? 0, skipped: imgs.skipped }
+      : undefined;
+    const blocks = fwd?.blocks ?? [];
+    const text = buildTurnText(msg, content, history, imgInfo, blocks);
     const groupRule = msg.scene === "group" ? cfg.persona.groups?.[msg.chatId] : undefined;
     const sessionRules = [
       msg.scene === "group" ? `这是 QQ 群 ${msg.chatId} 的会话。` : `这是和 QQ 用户 ${msg.chatId} 的私聊会话。`,
@@ -196,7 +236,7 @@ export class Router {
         if (!attached.length) throw e;
         // 图片可能被模型端拒绝（如动图、过大）：退回纯文字再试一次，别让这条消息白白失败
         log.warn("带图回复失败，改为不带图重试：", (e as Error).message);
-        const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0) });
+        const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0) }, blocks);
         raw = await this.deps.ai.chat({ key, text: plain }, cfg.ai.timeout_secs * 1000);
       }
       // 标记要在 stripMarkdown 之前拆掉（和表情包一样），否则可能被当成 Markdown 链接/强调处理

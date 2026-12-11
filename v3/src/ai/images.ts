@@ -26,6 +26,8 @@ export interface ImageFetchOptions {
 export interface TurnImages {
   own: DownloadedImage[];
   quoted: DownloadedImage[];
+  /** 合并转发（聊天记录）里的图片，名额最低优先 */
+  forwarded?: DownloadedImage[];
   /** 下载失败 / 不是图片 / 太大 / 超出张数上限而没附带的张数 */
   skipped: number;
 }
@@ -178,9 +180,15 @@ function uniq(urls: string[]): string[] {
  * 为一轮 AI 对话取图：当前消息的图片优先，剩余名额给被引用消息里的图片。
  * 只在消息确定要交给 AI 时调用，普通群聊消息不会触发下载。
  */
-export async function collectTurnImages(own: string[], quoted: string[], o: ImageFetchOptions): Promise<TurnImages> {
+export async function collectTurnImages(
+  own: string[],
+  quoted: string[],
+  o: ImageFetchOptions,
+  forwarded: string[] = [],
+): Promise<TurnImages> {
   const ownUrls = uniq(own);
   const quotedUrls = uniq(quoted).filter((u) => !ownUrls.includes(u));
+  const fwdUrls = uniq(forwarded).filter((u) => !ownUrls.includes(u) && !quotedUrls.includes(u));
   const result: TurnImages = { own: [], quoted: [], skipped: 0 };
   for (const u of ownUrls) {
     if (result.own.length >= o.maxCount) {
@@ -199,6 +207,18 @@ export async function collectTurnImages(own: string[], quoted: string[], o: Imag
     const img = await downloadImage(u, o);
     if (img) result.quoted.push(img);
     else result.skipped++;
+  }
+  if (fwdUrls.length) {
+    result.forwarded = [];
+    for (const u of fwdUrls) {
+      if (result.own.length + result.quoted.length + result.forwarded.length >= o.maxCount) {
+        result.skipped++;
+        continue;
+      }
+      const img = await downloadImage(u, o);
+      if (img) result.forwarded.push(img);
+      else result.skipped++;
+    }
   }
   return result;
 }
