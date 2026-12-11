@@ -354,6 +354,7 @@ describe("meow_browser：SSRF 闸门与解析", () => {
       setUserAgent: async () => {}, setExtraHTTPHeaders: async () => {}, setDefaultTimeout() {}, setDefaultNavigationTimeout() {},
       setRequestInterception: async () => {}, on: (ev: string, fn: Function) => (handlers[ev] = fn),
       goto: async () => ({ status: () => 200 }), waitForNetworkIdle: async () => {}, waitForSelector: async () => {},
+      waitForResponse: () => new Promise(() => {}), waitForFunction: async () => {}, mainFrame: () => ({}),
       evaluate: async () => ({ title: "视频页", url: "https://v.example/1", text: "正文内容", links: [{ text: "下一集", url: "https://v.example/2" }] }),
     };
     const common = { executablePath: "", timeoutMs: 5000, maxChars: 1000, resolve: publicResolver, launch: async () => ({ newPage: async () => page, close: async () => void closed++, process: () => null }) };
@@ -369,6 +370,7 @@ describe("meow_browser：SSRF 闸门与解析", () => {
     const page: any = {
       setUserAgent: async () => {}, setExtraHTTPHeaders: async () => {}, setDefaultTimeout() {}, setDefaultNavigationTimeout() {},
       setRequestInterception: async () => {}, on() {}, goto: () => new Promise(() => {}),
+      waitForResponse: () => new Promise(() => {}), waitForFunction: () => new Promise(() => {}), mainFrame: () => ({}),
     };
     const common = { executablePath: "", timeoutMs: 300, maxChars: 1000, resolve: publicResolver, launch: async () => ({ newPage: async () => page, close: async () => void closed++, process: () => null }) };
     await expect(browserOpen({ action: "open", url: "https://v.example/1" }, common)).rejects.toThrow("超时");
