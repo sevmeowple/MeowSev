@@ -14,6 +14,7 @@ import type { AiBackend } from "./ai/types";
 import { setBrowserEnabled } from "./features/browser";
 import { ChatHistory } from "./ai/history";
 import { cleanupImages, collectTurnImages } from "./ai/images";
+import { ReactionService, ReactionStore } from "./ai/reaction";
 import { OUT_IMAGES_DIRNAME } from "./ai/outimages";
 
 export function createAdapter(cfg: AppConfig): ChatAdapter {
@@ -79,6 +80,9 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
   const sweep = () => cleanupImages(outImagesDir, imgCfg.keep_hours * 3600 * 1000);
   sweep();
   setInterval(sweep, 3600 * 1000).unref?.();
+  const reaction = cfg.reaction.enabled
+    ? new ReactionService({ config: cfg, store: new ReactionStore(history.database, cfg.reaction.window_size), adapter })
+    : undefined;
   const router = new Router({
     config: cfg,
     adapter,
@@ -89,6 +93,7 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
     fetchImages,
     renderCard: (ref) => renderLinkCard(ref, { shotsDir: path.join(dataDir, "shots"), useBrowser: cfg.features.use_browser }),
     history,
+    reaction,
   });
   return { adapter, ai, router, history };
 }

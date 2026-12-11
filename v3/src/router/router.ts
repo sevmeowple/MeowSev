@@ -10,6 +10,7 @@ import { parseCommand } from "./parse";
 import { extractLinks, type LinkRef } from "./links";
 import { logger } from "../log";
 import type { MemeStore } from "../features/meme";
+import type { ReactionService } from "../ai/reaction";
 import { extractImageMarkers, resolveOutImage } from "../ai/outimages";
 
 const log = logger("router");
@@ -28,6 +29,8 @@ export interface RouterDeps {
   outImagesDir?: string;
   /** 群聊历史（默认纯内存 SQLite，应用装配时传入 data_dir/meowsev.db） */
   history?: ChatHistory;
+  /** 群消息贴表情（只会贴表情、不发文字）；不传则关闭 */
+  reaction?: ReactionService;
 }
 
 export type RouteDecision =
@@ -86,6 +89,8 @@ export class Router {
     const links = this.linksToCard(msg);
     const decision = decide(msg, cfg, this.deps.commands, links.length > 0);
     if (decision.kind === "ignore") return decision;
+    // 贴表情计数：只统计通过了屏蔽/白名单检查的群消息；不阻塞路由（内部异步，永不抛错）
+    if (msg.scene === "group") this.deps.reaction?.onGroupMessage(msg);
     // 命令（喵喵 help 之类）对聊天上下文没有帮助，不记入 AI 上下文；但仍进长期归档，方便检索
     if (decision.kind !== "command") this.history.pushMessage(key, msg);
     else this.history.archiveMessage(key, msg);

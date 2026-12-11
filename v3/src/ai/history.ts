@@ -42,6 +42,10 @@ interface Row {
  */
 export class ChatHistory {
   private db: Database;
+  /** 共享同一个 SQLite 连接给其它小模块（如贴表情的计数/窗口表） */
+  get database(): Database {
+    return this.db;
+  }
   private capacity: number;
   readonly dbPath: string;
 

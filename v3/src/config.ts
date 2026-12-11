@@ -61,6 +61,8 @@ export interface AppConfig {
     gx_bus_image: string;
     use_browser: boolean;
   };
+  /** 群消息「贴表情」：每 N 条群消息让模型单次判断一次，只贴表情，绝不发文字 */
+  reaction: { enabled: boolean; every_n_messages: number; window_size: number; timeout_secs: number };
   admin: { enabled: boolean; host: string; port: number };
   storage: { data_dir: string; history_capacity: number; log_retention_days: number };
   /** 配置文件所在目录，相对路径都以它为基准 */
@@ -108,6 +110,7 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
     gx_bus_image: "../Server/src/data/ustc/gxbus.png",
     use_browser: true,
   },
+  reaction: { enabled: true, every_n_messages: 500, window_size: 10, timeout_secs: 20 },
   admin: { enabled: true, host: "127.0.0.1", port: 6041 },
   storage: { data_dir: "./data", history_capacity: 60, log_retention_days: 365 },
 };
@@ -156,6 +159,13 @@ export function validateConfig(cfg: AppConfig): string[] {
   if (!Number.isInteger(cfg.storage.log_retention_days) || cfg.storage.log_retention_days < 0) {
     errors.push(`storage.log_retention_days 需为非负整数，0 表示永久保留（当前: ${cfg.storage.log_retention_days}）`);
   }
+  if (!Number.isInteger(cfg.reaction.every_n_messages) || cfg.reaction.every_n_messages < 1) {
+    errors.push(`reaction.every_n_messages 需为 >= 1 的整数（当前: ${cfg.reaction.every_n_messages}）`);
+  }
+  if (!Number.isInteger(cfg.reaction.window_size) || cfg.reaction.window_size < 1 || cfg.reaction.window_size > 50) {
+    errors.push(`reaction.window_size 需为 1~50 的整数（当前: ${cfg.reaction.window_size}）`);
+  }
+  if (!(cfg.reaction.timeout_secs > 0)) errors.push(`reaction.timeout_secs 需为正数（当前: ${cfg.reaction.timeout_secs}）`);
   if (!cfg.bot.command_prefixes.length) errors.push("bot.command_prefixes 不能为空");
   if (cfg.qq.adapter !== "milky") errors.push(`不支持的 qq.adapter: ${cfg.qq.adapter}`);
   if (!/^https?:\/\//.test(cfg.qq.milky.base_url)) errors.push("qq.milky.base_url 需以 http(s):// 开头");

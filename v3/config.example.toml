@@ -83,6 +83,14 @@ gx_bus_image = "../Server/src/data/ustc/gxbus.png"
 # 需要浏览器截图的功能（小黑盒卡片、实时校车）是否启用 puppeteer
 use_browser = true
 
+[reaction]
+# 群消息「贴表情」：每个群每攒 every_n_messages 条消息，让模型单次判断一次要不要给最近的某条消息贴个表情。
+# 只会贴表情，绝对不会自动发文字（成功/跳过/出错都一样）；不走 yomi 会话，直接调 [ai.model] 的 /chat/completions。
+enabled = true
+every_n_messages = 500  # >= 1，按群计数，存在 SQLite 里，重启不归零
+window_size = 10        # 只看该群最近多少条（非机器人）消息
+timeout_secs = 20       # 单次模型调用超时
+
 [admin]
 enabled = true
 host = "127.0.0.1"   # 只能是 127.0.0.1 / ::1 / localhost，其他值会拒绝启动

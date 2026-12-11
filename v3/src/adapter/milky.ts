@@ -129,6 +129,22 @@ export class MilkyAdapter implements ChatAdapter {
     this.ws?.close();
   }
 
+  async sendGroupReaction(
+    groupId: string,
+    messageSeq: number,
+    reaction: string,
+    reactionType: "face" | "emoji",
+    isAdd = true,
+  ): Promise<void> {
+    await this.call("send_group_message_reaction", {
+      group_id: Number(groupId),
+      message_seq: messageSeq,
+      reaction,
+      reaction_type: reactionType,
+      is_add: isAdd,
+    });
+  }
+
   async send(target: ChatTarget, segments: OutSegment[]): Promise<void> {
     const message = toMilkySegments(segments);
     if (!message.length) return;

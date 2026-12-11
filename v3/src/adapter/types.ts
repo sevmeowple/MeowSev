@@ -47,6 +47,11 @@ export interface ChatAdapter {
   stop(): Promise<void>;
   send(target: ChatTarget, segments: OutSegment[]): Promise<void>;
   isConnected(): boolean;
+  /**
+   * 给群消息贴表情（仅群聊）。reaction：face 为 QQ 表情 ID（如 "76"），emoji 为 Unicode 码点十进制字符串（如 "128077"）。
+   * 协议端不支持时可不实现。
+   */
+  sendGroupReaction?(groupId: string, messageSeq: number, reaction: string, reactionType: "face" | "emoji", isAdd?: boolean): Promise<void>;
 }
 
 export const text = (t: string): OutSegment => ({ type: "text", text: t });

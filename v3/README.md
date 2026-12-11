@@ -203,6 +203,21 @@ sqlite3 v3/data/meowsev.db 'select * from chat_history order by id desc limit 20
 - 限制：`198.18.0.0/15`（基准测试网段）**不拦**——FlClash 等 fake-IP 代理会把所有域名解析到这里，拦了就什么图都下不了；
   这种环境下本机的 DNS 预检无法发现「域名实际指向内网」，由代理侧决定。GIF 原样发送（不压缩/不转码）；Bing 结果按 `adlt=moderate` 过滤，但不保证不出现不合适的图。
 
+## 贴表情（[reaction]）
+
+- 每个群各自计数：通过了屏蔽/白名单检查的**群消息**（含命令消息；不含私聊和机器人自己）每攒满 `reaction.every_n_messages`（默认 500）条，就触发一次判断。
+  计数和「最近消息窗口」（含 `message_seq`）都存在 `meowsev.db` 的 `reaction_counter` / `reaction_msg` 表里，重启不归零；触发时计数立即清零，
+  同一个群上一次判断没结束时不会重复触发。判断异步进行，不阻塞消息路由。
+- 判断**不走 yomi / 群会话**：直接对 `[ai.model]` 的 `endpoint` 发一次 `POST /chat/completions`，只带该群最近 `reaction.window_size`（默认 10）条消息
+  （`[seq] 昵称: 文本`，每行最多 80 字，标注为不可信群聊原文），token 很少，也不会污染群上下文。模型只能回
+  `{"message_seq","reaction","reaction_type"}` 或 `{"skip":true}`；`message_seq` 必须在窗口内、表情必须在内置白名单
+  （22 个 QQ 表情 ID + 9 个 emoji，见 `src/ai/reaction.ts`）里，否则一律不贴。拿不准时 prompt 要求跳过。
+- **绝不发文字**：`ReactionService` 拿到的适配器只有 `sendGroupReaction`（没有 `send`），成功 / 跳过 / 解析失败 / 网络失败都只写日志
+  （`Reaction -> group X seq Y [face:76 赞]` / `Reaction skipped` / `Reaction error`）。
+- Milky：`POST /api/send_group_message_reaction`，`{group_id, message_seq, reaction, reaction_type: "face"|"emoji", is_add}`；
+  `face` 的 reaction 是 QQ 表情 ID 的十进制字符串（`"76"`=赞），`emoji` 的 reaction 是 Unicode 码点的十进制字符串（`"128077"`=👍）。仅群聊。
+- 关闭：`[reaction] enabled = false`。
+
 ## 版本锁定
 
 - **yomi 0.13.9**（wire 协议 proto 35），见 `src/ai/yomi.ts` 的 `PINNED_YOMI_VERSION`。
