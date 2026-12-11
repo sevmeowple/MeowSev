@@ -12,6 +12,13 @@ const yomiEnv = {
   YOMI_CONFIG: path.join(YOMI_HOME, "config.toml"),
   YOMI_SOCKET: "unix://" + path.join(YOMI_HOME, "daemon.sock"),
 };
+// 管理员 super 通道：独立的 yomi 实例（独立 data_dir / config / tools / hooks / socket），由 bun run setup:yomi 生成。
+// 路径需与 config.toml 的 [ai.super] 一致（默认 ~/.yomi-meowsev-super）。
+const SUPER_HOME = process.env.YOMI_SUPER_HOME || path.join(os.homedir(), ".yomi-meowsev-super");
+const superEnv = {
+  YOMI_CONFIG: path.join(SUPER_HOME, "config.toml"),
+  YOMI_SOCKET: "unix://" + path.join(SUPER_HOME, "daemon.sock"),
+};
 
 module.exports = {
   apps: [
@@ -24,6 +31,17 @@ module.exports = {
       env: yomiEnv,
       autorestart: true,
       kill_timeout: 95000, // yomi daemon stop 最多等 90 秒
+      max_restarts: 20,
+    },
+    {
+      name: "meowsev-yomi-super",
+      script: YOMI_BIN,
+      args: "daemon start",
+      interpreter: "none",
+      cwd: path.join(SUPER_HOME, "workspace-meowsev"),
+      env: superEnv,
+      autorestart: true,
+      kill_timeout: 95000,
       max_restarts: 20,
     },
     {

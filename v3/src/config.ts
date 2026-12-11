@@ -30,6 +30,29 @@ export interface AppConfig {
     session_mode: "per_turn" | "persistent";
     max_reply_chars: number;
     yomi: { bin: string; config: string; socket: string };
+    /**
+     * 管理员 super 通道：入口按发件人 QQ 严格匹配 bot.admins 分流到独立的 yomi daemon（独立 data_dir / socket /
+     * config / tools / 白名单 hook），只比普通通道多几个 meow_* 工具（meow_web_fetch、meow_browser），
+     * 内置 shell/read/write 等依然全部屏蔽。普通群友永远走普通 daemon，碰不到这些工具。
+     */
+    super: {
+      /** 开关；同时 bot.admins 非空才真正生效 */
+      enabled: boolean;
+      config: string;
+      socket: string;
+      /** super 轮次的超时（要开浏览器、多次搜索，比普通轮次长） */
+      timeout_secs: number;
+      /** super agent 单轮最多工具迭代次数 */
+      max_iterations: number;
+      web_fetch: { timeout_secs: number; max_chars: number; max_mb: number };
+      browser: {
+        enabled: boolean;
+        /** Chrome/Chromium 可执行文件；留空自动找（puppeteer 缓存的 Chrome → /Applications 里的 Chrome → chrome-headless-shell） */
+        executable_path: string;
+        timeout_secs: number;
+        max_chars: number;
+      };
+    };
     /** 图片理解：被 AI 处理的消息里的图片会下载到 data_dir/images 并作为附件发给模型 */
     images: {
       enabled: boolean;
@@ -127,6 +150,15 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
       bin: "~/.yomi-meowsev/bin/yomi",
       config: "~/.yomi-meowsev/config.toml",
       socket: "unix://~/.yomi-meowsev/daemon.sock",
+    },
+    super: {
+      enabled: true,
+      config: "~/.yomi-meowsev-super/config.toml",
+      socket: "unix://~/.yomi-meowsev-super/daemon.sock",
+      timeout_secs: 300,
+      max_iterations: 20,
+      web_fetch: { timeout_secs: 15, max_chars: 8000, max_mb: 3 },
+      browser: { enabled: true, executable_path: "", timeout_secs: 60, max_chars: 6000 },
     },
     images: { enabled: true, max_per_turn: 4, max_mb: 10, timeout_secs: 15, keep_hours: 6, proxy: "", max_send_per_reply: 3 },
     forward: { enabled: true, max_depth: 3, max_messages: 50, max_chars: 5000, max_images: 3, timeout_secs: 10, recent_window_secs: 900 },
@@ -230,10 +262,41 @@ export function validateConfig(cfg: AppConfig): string[] {
     errors.push(`search.max_results 需为 1~15 的整数（当前: ${cfg.search.max_results}）`);
   }
   if (!(cfg.search.reverse_image.timeout_secs > 0)) errors.push(`search.reverse_image.timeout_secs 需为正数（当前: ${cfg.search.reverse_image.timeout_secs}）`);
+  const sup = cfg.ai.super;
+  if (!(sup.timeout_secs > 0)) errors.push(`ai.super.timeout_secs 需为正数（当前: ${sup.timeout_secs}）`);
+  if (!Number.isInteger(sup.max_iterations) || sup.max_iterations < 1 || sup.max_iterations > 50) {
+    errors.push(`ai.super.max_iterations 需为 1~50 的整数（当前: ${sup.max_iterations}）`);
+  }
+  if (!(sup.web_fetch.timeout_secs > 0) || !(sup.web_fetch.max_chars >= 500) || !(sup.web_fetch.max_mb > 0)) {
+    errors.push("ai.super.web_fetch 的 timeout_secs / max_mb 需为正数，max_chars 至少 500");
+  }
+  if (!(sup.browser.timeout_secs > 0) || !(sup.browser.max_chars >= 500)) errors.push("ai.super.browser 的 timeout_secs 需为正数，max_chars 至少 500");
+  if (superEnabled(cfg) && path.resolve(resolvePath(sup.config, cfg.baseDir)) === path.resolve(resolvePath(cfg.ai.yomi.config, cfg.baseDir))) {
+    errors.push("ai.super.config 不能和 ai.yomi.config 相同（super 通道必须是独立的 yomi 实例）");
+  }
+  if (superEnabled(cfg) && resolveSocket(sup.socket) === resolveSocket(cfg.ai.yomi.socket)) {
+    errors.push("ai.super.socket 不能和 ai.yomi.socket 相同（super 通道必须是独立的 yomi daemon）");
+  }
   if (!cfg.bot.command_prefixes.length) errors.push("bot.command_prefixes 不能为空");
   if (cfg.qq.adapter !== "milky") errors.push(`不支持的 qq.adapter: ${cfg.qq.adapter}`);
   if (!/^https?:\/\//.test(cfg.qq.milky.base_url)) errors.push("qq.milky.base_url 需以 http(s):// 开头");
   return errors;
+}
+
+/** super 通道是否生效：开关打开且配置了管理员 */
+export function superEnabled(cfg: Pick<AppConfig, "ai" | "bot">): boolean {
+  return !!cfg.ai.super?.enabled && cfg.bot.admins.some((a) => /^\d{5,12}$/.test(a));
+}
+
+/**
+ * 入口分流用的严格管理员校验：QQ 平台、发件人号是纯数字、与 bot.admins 某一项完全相等（字符串全等，不做前缀/包含匹配）。
+ * 发件人号来自协议端（Milky sender_id），不是消息正文，群友无法伪造。
+ */
+export function isAdminSender(cfg: Pick<AppConfig, "bot">, msg: { platform?: string; userId: string }): boolean {
+  if (msg.platform !== undefined && msg.platform !== "qq") return false;
+  const uid = String(msg.userId ?? "");
+  if (!/^\d{5,12}$/.test(uid)) return false;
+  return cfg.bot.admins.some((a) => a === uid);
 }
 
 export function loadConfig(file = process.env.MEOWSEV_CONFIG ?? "config.toml"): AppConfig {

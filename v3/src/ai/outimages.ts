@@ -288,7 +288,9 @@ export interface SavedImage {
 }
 
 /** 手动跟随重定向（≤5 跳），每一跳都重新校验 URL 和解析结果 */
-async function fetchFollowing(rawUrl: string, o: FetchPublicOptions, transport: Transport, proxy?: string): Promise<{ res: RawResponse; finalUrl: string }> {
+const IMAGE_ACCEPT = "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8";
+
+async function fetchFollowing(rawUrl: string, o: FetchPublicOptions, transport: Transport, proxy?: string, accept = IMAGE_ACCEPT): Promise<{ res: RawResponse; finalUrl: string }> {
   const resolve = o.resolve ?? systemResolver;
   const deadline = (o.now?.() ?? Date.now()) + o.timeoutMs;
   let current = rawUrl;
@@ -302,7 +304,7 @@ async function fetchFollowing(rawUrl: string, o: FetchPublicOptions, transport: 
       resolve,
       headers: {
         "user-agent": UA,
-        accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8",
+        accept,
         "accept-encoding": "identity",
         // 不少图床按 Referer 防盗链：带上同源首页作为来源，不泄露任何别的信息
         referer: url.origin + "/",
@@ -317,6 +319,27 @@ async function fetchFollowing(rawUrl: string, o: FetchPublicOptions, transport: 
     return { res, finalUrl: url.toString() };
   }
   throw new BlockedError(`重定向超过 ${MAX_REDIRECTS} 次`);
+}
+
+/**
+ * 通用的「安全抓取公网 URL」：每一跳重定向都重新校验 URL 与解析结果（SSRF 防护，放行 FlClash fake-IP 198.18/15），
+ * 直连失败且配置了代理时换代理再试一次（安全拦截不重试）。meow_web_fetch 用。
+ */
+export async function fetchPublicRaw(
+  rawUrl: string,
+  o: Omit<FetchPublicOptions, "dir">,
+  accept: string,
+): Promise<{ res: RawResponse; finalUrl: string }> {
+  const opts = { ...o, dir: "" } as FetchPublicOptions;
+  const direct = o.direct ?? directTransport;
+  const viaProxy = o.viaProxy ?? proxyTransport;
+  try {
+    return await fetchFollowing(rawUrl, opts, direct, undefined, accept);
+  } catch (e) {
+    const msg = (e as Error).message;
+    if (!o.proxy || e instanceof BlockedError || /内网|回环|保留/.test(msg)) throw e;
+    return await fetchFollowing(rawUrl, opts, viaProxy, o.proxy, accept);
+  }
 }
 
 /** 校验、下载并保存一张公开图片。失败抛带中文原因的错误（给模型看，别泄露内部细节） */

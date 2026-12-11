@@ -9,11 +9,15 @@ const log = logger("main");
 
 const cfg = loadConfig();
 mkdirSync(resolvePath(cfg.storage.data_dir, cfg.baseDir), { recursive: true });
-const { adapter, ai, router, history } = createApp(cfg);
+const { adapter, ai, superAi, router, history } = createApp(cfg);
 
 if (ai) {
   const ok = await ai.ping();
   log.info(ok ? "yomi daemon 连接正常" : "⚠️ yomi daemon 暂时不可用，AI 聊天会失败（命令和卡片不受影响）");
+}
+if (superAi) {
+  const ok = await superAi.ping();
+  log.info(ok ? "管理员 super yomi daemon 连接正常" : "⚠️ 管理员 super yomi daemon 暂时不可用（管理员的 AI 消息会失败，普通群友不受影响）");
 }
 
 await adapter.start((msg) => router.handle(msg).then(() => {}));
@@ -24,6 +28,7 @@ const admin = cfg.admin.enabled
       qqConnected: () => adapter.isConnected(),
       selfId: () => adapter.selfId(),
       aiOk: async () => (ai ? ai.ping() : false),
+      superOk: superAi ? () => superAi.ping() : undefined,
       startedAt,
     })
   : undefined;

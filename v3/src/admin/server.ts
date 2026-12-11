@@ -4,6 +4,8 @@ export interface AdminStatus {
   qqConnected: () => boolean;
   selfId: () => string | undefined;
   aiOk: () => Promise<boolean>;
+  /** 管理员 super 通道的健康检查；未开启时不传 */
+  superOk?: () => Promise<boolean>;
   startedAt: number;
 }
 
@@ -19,9 +21,10 @@ export function startAdminServer(cfg: AppConfig, status: AdminStatus) {
       const url = new URL(req.url);
       if (url.pathname === "/healthz") return new Response("ok");
       if (url.pathname === "/status") {
+        const [aiOk, superOk] = await Promise.all([status.aiOk(), status.superOk ? status.superOk() : Promise.resolve(null)]);
         return Response.json({
           qq: { connected: status.qqConnected(), selfId: status.selfId() ?? null },
-          ai: { backend: cfg.ai.backend, ok: await status.aiOk() },
+          ai: { backend: cfg.ai.backend, ok: aiOk, super: status.superOk ? { enabled: true, ok: superOk } : { enabled: false } },
           uptimeSecs: Math.round((Date.now() - status.startedAt) / 1000),
         });
       }

@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test",
     "pm2:start": "pm2 start deploy/ecosystem.config.cjs",
-    "pm2:stop": "pm2 stop meowsev-v3 meowsev-yomi",
+    "pm2:stop": "pm2 stop meowsev-v3 meowsev-yomi meowsev-yomi-super",
     "pm2:logs": "pm2 logs meowsev-v3"
   },
   "dependencies": {

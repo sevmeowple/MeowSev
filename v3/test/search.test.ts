@@ -268,7 +268,7 @@ describe("工具注册 / 白名单", () => {
   test("pre_tool_use 白名单放行 meow_message_search", () => {
     const dir = tmp();
     const f = path.join(dir, "hook.sh");
-    writeFileSync(f, renderGuardHook(true), { mode: 0o755 });
+    writeFileSync(f, renderGuardHook(true, ["meow_message_search"]), { mode: 0o755 });
     const run = (name: string) =>
       spawnSync("sh", [f], { input: JSON.stringify({ session_id: "s", hook_event_name: "pre_tool_use", tool_name: name, tool_input: {} }) }).status;
     expect(run("meow_message_search")).toBe(0);

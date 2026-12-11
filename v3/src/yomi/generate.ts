@@ -1,7 +1,8 @@
 import path from "node:path";
 import { stringify } from "smol-toml";
 import type { AppConfig } from "../config";
-import { enabledTools, TOOL_SPECS } from "./tools";
+import { resolvePath } from "../config";
+import { enabledTools, TOOL_SPECS, type ToolTier } from "./tools";
 
 /** yomi 内置工具（v0.13.9）。除 web_search 外全部禁用：群友不能让 AI 跑命令、读写文件、开子 agent */
 export const YOMI_BUILTIN_TOOLS = [
@@ -40,9 +41,9 @@ export function applyToolBlocks(rules: string, enabled: Set<string>): string {
   return rules.replace(/\{\{#([a-z0-9_]+)\}\}\n?([\s\S]*?)\{\{\/\1\}\}\n?/g, (_, name: string, body: string) => (enabled.has(name) ? body : ""));
 }
 
-export function buildSystemPrompt(cfg: AppConfig, persona: string, outputRules: string): string {
+export function buildSystemPrompt(cfg: AppConfig, persona: string, outputRules: string, tier: ToolTier = "normal"): string {
   const allowWs = builtinWebSearchAllowed(cfg);
-  const enabled = new Set(enabledTools(cfg).map((t) => t.name));
+  const enabled = new Set(enabledTools(cfg, tier).map((t) => t.name));
   const rules = applyToolBlocks(outputRules, enabled).replace("{{web_search_hint}}", allowWs ? "和 web_search（联网搜索）" : "");
   return [persona.trim(), memorySection(cfg), cfg.persona.extra?.trim(), rules.trim()].filter(Boolean).join("\n\n") + "\n";
 }
@@ -52,8 +53,15 @@ export interface YomiPaths {
   workDir: string;
 }
 
+/** 某个通道的 yomi 实例位置：normal = ai.yomi，super = ai.super（独立 data_dir / socket / config） */
+export function yomiInstance(cfg: AppConfig, tier: ToolTier): { configPath: string; dataDir: string; workDir: string; socket: string } {
+  const configPath = resolvePath(tier === "super" ? cfg.ai.super.config : cfg.ai.yomi.config, cfg.baseDir);
+  const dataDir = path.dirname(configPath);
+  return { configPath, dataDir, workDir: path.join(dataDir, "workspace-meowsev"), socket: tier === "super" ? cfg.ai.super.socket : cfg.ai.yomi.socket };
+}
+
 /** 生成 yomi 的 config.toml 内容（含 API key，只写到本机 ~/.yomi-meowsev/，不进 git） */
-export function renderYomiConfig(cfg: AppConfig, paths: YomiPaths, systemPrompt: string): string {
+export function renderYomiConfig(cfg: AppConfig, paths: YomiPaths, systemPrompt: string, tier: ToolTier = "normal"): string {
   const m = cfg.ai.model;
   const model: Record<string, unknown> = {
     name: "default",
@@ -73,7 +81,8 @@ export function renderYomiConfig(cfg: AppConfig, paths: YomiPaths, systemPrompt:
     agent: {
       name: cfg.bot.name,
       default_model: "default",
-      max_iterations: 8,
+      // super 通道要开浏览器、多轮搜索核实，给更多迭代次数；工具权限不变
+      max_iterations: tier === "super" ? cfg.ai.super.max_iterations : 8,
       enable_subagent: false,
       system_prompt: systemPrompt,
       tool_blocklist: toolBlocklist(builtinWebSearchAllowed(cfg)),
@@ -106,25 +115,30 @@ function shQuote(s: string) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-export function renderToolRun(opts: { bunPath: string; cliPath: string; configPath: string; tool: string }): string {
+export function renderToolRun(opts: { bunPath: string; cliPath: string; configPath: string; tool: string; tier?: ToolTier }): string {
   return [
     "#!/bin/sh",
     "# 由 MeowSev v3 setup-yomi 生成",
-    `MEOWSEV_CONFIG=${shQuote(opts.configPath)} exec ${shQuote(opts.bunPath)} ${shQuote(opts.cliPath)} ${shQuote(opts.tool)}`,
+    `MEOWSEV_CONFIG=${shQuote(opts.configPath)} MEOWSEV_TOOL_TIER=${opts.tier === "super" ? "super" : "normal"} exec ${shQuote(opts.bunPath)} ${shQuote(opts.cliPath)} ${shQuote(opts.tool)}`,
     "",
   ].join("\n");
 }
 
-/** pre_tool_use 闸门：只放行 meow_* 和（可选）web_search，其余一律否决（exit 2） */
-export function renderGuardHook(allowWebSearch: boolean): string {
+/**
+ * pre_tool_use 闸门：只放行本通道启用的工具名（精确列表，不再用 meow_* 通配——普通通道的 hook 里不会出现
+ * super 工具名）和（可选）web_search，其余一律否决（exit 2）。
+ */
+export function renderGuardHook(allowWebSearch: boolean, tools: string[]): string {
+  const names = tools.filter((t) => /^meow_[a-z0-9_]+$/.test(t));
+  if (allowWebSearch) names.push("web_search");
+  const cases = names.length ? `  ${names.join("|")}) exit 0 ;;\n` : "";
   return `#!/bin/sh
 # MeowSev v3 工具白名单（由 setup-yomi 生成）。tool_blocklist 之外的第二道防线：
 # 以后 yomi 新增内置工具，也会被这里拦下。
 input=$(cat)
 name=$(printf '%s' "$input" | sed -n 's/.*"tool_name":"\\([A-Za-z0-9_-]*\\)".*/\\1/p' | head -n 1)
 case "$name" in
-  meow_*) exit 0 ;;
-${allowWebSearch ? "  web_search) exit 0 ;;\n" : ""}esac
+${cases}esac
 echo "工具 '$name' 在 QQ 机器人里被禁用" >&2
 exit 2
 `;

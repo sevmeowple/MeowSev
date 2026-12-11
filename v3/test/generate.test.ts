@@ -54,7 +54,7 @@ describe("yomi 配置生成", () => {
 describe("pre_tool_use 白名单 hook", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "meow-hook-"));
   const hook = path.join(dir, "guard");
-  writeFileSync(hook, renderGuardHook(true));
+  writeFileSync(hook, renderGuardHook(true, TOOL_SPECS.map((t) => t.name)));
   chmodSync(hook, 0o755);
   const run = (payload: object) => {
     const p = Bun.spawnSync([hook], { stdin: new Blob([JSON.stringify(payload)]) });

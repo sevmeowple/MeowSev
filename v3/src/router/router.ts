@@ -1,5 +1,6 @@
 import type { ChatAdapter, InboundMessage, OutSegment } from "../adapter/types";
 import type { AppConfig } from "../config";
+import { isAdminSender } from "../config";
 import type { AiBackend } from "../ai/types";
 import { sessionKey } from "../ai/types";
 import { ChatHistory } from "../ai/history";
@@ -23,6 +24,11 @@ export interface RouterDeps {
   adapter: Pick<ChatAdapter, "send" | "selfId">;
   commands: CommandRegistry;
   ai?: AiBackend;
+  /**
+   * 管理员 super 通道（独立 yomi daemon，多几个 meow_* 工具）。只有发件人 QQ 严格命中 bot.admins 的 AI 轮次才会用它；
+   * 不传则管理员也走普通通道。
+   */
+  superAi?: AiBackend;
   memes?: () => MemeStore;
   renderCard?: (ref: LinkRef) => Promise<OutSegment[] | null>;
   now?: () => number;
@@ -153,7 +159,8 @@ export class Router {
         listCommands: () => this.deps.commands.all(),
         resetAiSession: async (m) => {
           this.history.clear(sessionKey(m));
-          return (await this.deps.ai?.reset(sessionKey(m))) ?? false;
+          const [a, b] = await Promise.all([this.deps.ai?.reset(sessionKey(m)), this.deps.superAi?.reset(sessionKey(m))]);
+          return (a ?? false) || (b ?? false);
         },
       },
     };
@@ -195,9 +202,23 @@ export class Router {
     }
   }
 
+  /**
+   * 入口分流（纯代码判断，不经过模型）：发件人 QQ（协议端给的 sender_id）与 bot.admins 严格全等 → super 通道；
+   * 其余一律普通通道。返回本轮要用的后端和超时。
+   */
+  pickBackend(msg: Pick<InboundMessage, "platform" | "userId">): { ai: AiBackend | undefined; tier: "normal" | "super"; timeoutMs: number } {
+    const cfg = this.deps.config;
+    if (this.deps.superAi && isAdminSender(cfg, msg)) {
+      return { ai: this.deps.superAi, tier: "super", timeoutMs: Math.max(cfg.ai.timeout_secs, cfg.ai.super.timeout_secs) * 1000 };
+    }
+    return { ai: this.deps.ai, tier: "normal", timeoutMs: cfg.ai.timeout_secs * 1000 };
+  }
+
   private async runAi(msg: InboundMessage, content: string) {
     const cfg = this.deps.config;
-    if (!cfg.ai.enabled || !this.deps.ai) return;
+    const route = this.pickBackend(msg);
+    const ai = route.ai;
+    if (!cfg.ai.enabled || !ai) return;
     const now = this.now();
     const last = this.lastAi.get(msg.userId) ?? 0;
     if (now - last < cfg.ai.user_cooldown_secs * 1000) return;
@@ -243,18 +264,18 @@ export class Router {
       .filter(Boolean)
       .join("\n");
     try {
-      log.info(`AI <- ${msg.userName}(${msg.userId}) @ ${key}: ${content.slice(0, 60)}`);
+      log.info(`AI${route.tier === "super" ? "[super]" : ""} <- ${msg.userName}(${msg.userId}) @ ${key}: ${content.slice(0, 60)}`);
       if (attached.length) log.info(`AI 附带 ${attached.length} 张图片 @ ${key}`);
       let raw: string;
       try {
-        raw = await this.deps.ai.chat({ key, text, sessionRules, images: attached, fresh: perTurn }, cfg.ai.timeout_secs * 1000);
+        raw = await ai.chat({ key, text, sessionRules, images: attached, fresh: perTurn }, route.timeoutMs);
       } catch (e) {
         if (!attached.length || !shouldRetryWithoutImages(e)) throw e;
         // 只有图片/视觉/载荷被拒才退回纯文字再试一次；超时、网络、5xx、限流直接失败，
         // 绝不剥图重试（否则模型会对着没图的第二轮说「没看到图」）
         log.warn("带图回复失败，改为不带图重试：", (e as Error).message);
         const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0), refs }, blocks);
-        raw = await this.deps.ai.chat({ key, text: plain, sessionRules, fresh: perTurn }, cfg.ai.timeout_secs * 1000);
+        raw = await ai.chat({ key, text: plain, sessionRules, fresh: perTurn }, route.timeoutMs);
       }
       // 标记要在 stripMarkdown 之前拆掉（和表情包一样），否则可能被当成 Markdown 链接/强调处理
       const { text: noMeme, memeIds } = extractMemeMarkers(raw);

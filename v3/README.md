@@ -126,6 +126,8 @@ bun run setup:yomi          # 写入 ~/.yomi-meowsev/（改了 [ai.model] / [per
 bun add -g pm2              # 或 npm i -g pm2
 pm2 start deploy/ecosystem.config.cjs
 pm2 save && pm2 startup     # 按提示执行输出的命令，实现开机自启
+# 会起 meowsev-yomi（普通通道）、meowsev-yomi-super（管理员 super 通道，见 config.example.toml 的 [ai.super]）和 meowsev-v3
+# super 通道端到端 bench（不发 QQ 消息，跑完清理）：bun run scripts/bench-super.ts <图片> "帮我找到这个片"
 pm2 logs meowsev-v3
 ```
 

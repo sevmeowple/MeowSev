@@ -63,6 +63,27 @@ config = "~/.yomi-meowsev/config.toml"         # 由 `bun run setup:yomi` 生成
 socket = "unix://~/.yomi-meowsev/daemon.sock"  # 独立 socket，不和你自己平时用的 yomi 冲突
 # yomi 的 data_dir = config 所在目录（~/.yomi-meowsev），工具/hook/会话规则都在里面
 
+# 管理员 super 通道：发件人 QQ 与 bot.admins 严格相等的 AI 消息（群聊/私聊都自动，不需要前缀）
+# 在入口分流到独立的 yomi daemon（PM2 进程 meowsev-yomi-super），只多 meow_web_fetch / meow_browser 两个工具，
+# 内置 shell/read/write 等依然全部屏蔽。bot.admins 为空或 enabled = false 时不生效。setup:yomi 会同时生成两套。
+[ai.super]
+enabled = true
+config = "~/.yomi-meowsev-super/config.toml"
+socket = "unix://~/.yomi-meowsev-super/daemon.sock"
+timeout_secs = 300        # super 轮次要开浏览器、多次搜索
+max_iterations = 20
+
+[ai.super.web_fetch]
+timeout_secs = 15
+max_chars = 8000
+max_mb = 3
+
+[ai.super.browser]
+enabled = true
+executable_path = ""      # 留空自动找：puppeteer 缓存的 Chrome → /Applications 的 Chrome → chrome-headless-shell
+timeout_secs = 60
+max_chars = 6000
+
 # 交给 setup:yomi 生成 yomi 的 config.toml 用（只存在本地）
 [ai.model]
 provider = "openai"                            # openai（兼容 Kimi/OpenRouter 等）/ anthropic / openai_response

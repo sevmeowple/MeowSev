@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { AppConfig } from "./config";
-import { resolvePath, resolveSocket } from "./config";
+import { resolvePath, resolveSocket, superEnabled } from "./config";
 import type { ChatAdapter } from "./adapter/types";
 import { MilkyAdapter } from "./adapter/milky";
 import { CommandRegistry } from "./commands/types";
@@ -43,6 +43,24 @@ export function createAi(cfg: AppConfig): AiBackend | undefined {
   });
 }
 
+/**
+ * 管理员 super 通道的后端：独立的 yomi daemon（ai.super.config / ai.super.socket），会话映射也单独一份
+ * （data_dir/yomi-sessions-super.json），与普通通道不共享任何 yomi 会话。没开启时返回 undefined。
+ */
+export function createSuperAi(cfg: AppConfig): AiBackend | undefined {
+  if (!cfg.ai.enabled || !superEnabled(cfg)) return undefined;
+  const yomiConfig = resolvePath(cfg.ai.super.config, cfg.baseDir);
+  const dataDir = path.dirname(yomiConfig);
+  return new YomiBackend({
+    bin: cfg.ai.yomi.bin.includes("/") ? resolvePath(cfg.ai.yomi.bin, cfg.baseDir) : cfg.ai.yomi.bin,
+    config: yomiConfig,
+    socket: resolveSocket(cfg.ai.super.socket),
+    dataDir,
+    workDir: path.join(dataDir, "workspace-meowsev"),
+    mapFile: path.join(resolvePath(cfg.storage.data_dir, cfg.baseDir), "yomi-sessions-super.json"),
+  });
+}
+
 export function createCommands(memes: () => MemeStore): CommandRegistry {
   return new CommandRegistry()
     .register(helpCommand)
@@ -54,7 +72,12 @@ export function createCommands(memes: () => MemeStore): CommandRegistry {
     .register(resetCommand);
 }
 
-export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(cfg), ai: AiBackend | undefined = createAi(cfg)) {
+export function createApp(
+  cfg: AppConfig,
+  adapter: ChatAdapter = createAdapter(cfg),
+  ai: AiBackend | undefined = createAi(cfg),
+  superAi: AiBackend | undefined = createSuperAi(cfg),
+) {
   setBrowserEnabled(cfg.features.use_browser);
   const dataDir = resolvePath(cfg.storage.data_dir, cfg.baseDir);
   const history = new ChatHistory({
@@ -107,6 +130,7 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
     adapter,
     commands: createCommands(memes),
     ai,
+    superAi,
     memes,
     outImagesDir,
     fetchImages,
@@ -116,5 +140,5 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
     history,
     reaction,
   });
-  return { adapter, ai, router, history };
+  return { adapter, ai, superAi, router, history };
 }
