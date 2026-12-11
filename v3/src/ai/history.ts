@@ -178,6 +178,18 @@ export class ChatHistory {
     return this.takeTx(key, limit, excludeLast);
   }
 
+  /**
+   * 固定取最近 limit 条聊天（含 bot 自己的回复），按时间从旧到新。
+   * excludeLast：丢掉最后一条（= 刚记入的当前触发消息，避免在 <group_chat> 和 <current_message> 里各出现一次）。
+   * 不动「已消费」游标（那是 persistent 模式 takeSince 的状态）。
+   */
+  recent(key: string, limit: number, excludeLast = true): HistoryLine[] {
+    const rows = this.qRows.all(key);
+    const end = excludeLast ? Math.max(0, rows.length - 1) : rows.length;
+    return rows.slice(Math.max(0, end - limit), end).map((r) => toLine(r));
+  }
+
+  /** 清空短期上下文（chat_history + 游标）；不动 chat_log 归档 */
   clear(key: string) {
     this.db.transaction(() => {
       this.qDelRows.run(key);

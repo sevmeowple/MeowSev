@@ -9,6 +9,11 @@ export interface AiTurn {
   sessionRules?: string;
   /** 随本轮附带的本地图片（当前消息的图片在前，被引用消息的在后） */
   images?: { path: string; mime: string }[];
+  /**
+   * 每轮无状态：发这一轮之前先清空该群/私聊的 yomi 会话历史（会话规则保留并重写），
+   * 上下文完全由 text 里的 <group_chat> 提供。不传 / false = 沿用会话里累积的历史。
+   */
+  fresh?: boolean;
 }
 
 export interface AiBackend {

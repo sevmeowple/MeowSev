@@ -80,7 +80,7 @@ describe("Router", () => {
     expect(texts(sent[0].segs)).toBe("晚上好啊 (･_･)");
   });
   test("群聊记录只发「上次之后」的新消息", async () => {
-    const { router, ai } = setup();
+    const { router, ai } = setup({ ai: { user_cooldown_secs: 0, session_mode: "persistent" } });
     await router.handle(msg({ text: "第一句" }));
     await router.handle(msg({ text: "喵喵 a" }));
     await router.handle(msg({ text: "第二句" }));

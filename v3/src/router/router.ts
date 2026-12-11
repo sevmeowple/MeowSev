@@ -200,7 +200,11 @@ export class Router {
     this.lastAi.set(msg.userId, now);
 
     const key = sessionKey(msg);
-    const history = this.history.takeSince(key, cfg.ai.history_lines, true);
+    // 当前消息有文字才会被记入 history（pushMessage 跳过空文本），此时它是最后一条，要排除掉避免重复
+    const perTurn = cfg.ai.session_mode === "per_turn";
+    const history = perTurn
+      ? this.history.recent(key, cfg.ai.history_lines, !!msg.text)
+      : this.history.takeSince(key, cfg.ai.history_lines, !!msg.text);
     const wantOwn = msg.imageUrls ?? [];
     const wantQuoted = msg.quotedImageUrls ?? [];
     const fwd = await this.readForwards(msg, key, content);
@@ -231,13 +235,13 @@ export class Router {
       if (attached.length) log.info(`AI 附带 ${attached.length} 张图片 @ ${key}`);
       let raw: string;
       try {
-        raw = await this.deps.ai.chat({ key, text, sessionRules, images: attached }, cfg.ai.timeout_secs * 1000);
+        raw = await this.deps.ai.chat({ key, text, sessionRules, images: attached, fresh: perTurn }, cfg.ai.timeout_secs * 1000);
       } catch (e) {
         if (!attached.length) throw e;
         // 图片可能被模型端拒绝（如动图、过大）：退回纯文字再试一次，别让这条消息白白失败
         log.warn("带图回复失败，改为不带图重试：", (e as Error).message);
         const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0) }, blocks);
-        raw = await this.deps.ai.chat({ key, text: plain }, cfg.ai.timeout_secs * 1000);
+        raw = await this.deps.ai.chat({ key, text: plain, sessionRules, fresh: perTurn }, cfg.ai.timeout_secs * 1000);
       }
       // 标记要在 stripMarkdown 之前拆掉（和表情包一样），否则可能被当成 Markdown 链接/强调处理
       const { text: noMeme, memeIds } = extractMemeMarkers(raw);
@@ -275,7 +279,10 @@ export class Router {
       }
       await this.reply(msg, segs);
       log.info(`AI -> @ ${key}: ${out.slice(0, 60)}${out.length > 60 ? "…" : ""}${meme?.allowAI && segs.some((s) => s.type === "image" && s.summary === meme.name) ? " [+表情包]" : ""}${netImages ? ` [+${netImages}图]` : ""}`);
-      this.history.push(key, { time: Math.floor(now / 1000), userId: this.deps.adapter.selfId() ?? "bot", userName: cfg.bot.name, text: out, fromBot: true });
+      // 把 bot 自己发出去的话记进短期上下文 + 归档（下一轮的「最近 N 条」要能看到）；自己的消息不会再从协议端回流，不会重复。
+      // 只发了表情包/图片没有文字时记一个占位，免得上下文里凭空少一句
+      const recorded = out || (meme?.allowAI ? `[表情包:${meme.name}]` : "[图片]");
+      this.history.push(key, { time: Math.floor(this.now() / 1000), userId: this.deps.adapter.selfId() ?? "bot", userName: cfg.bot.name, text: recorded, fromBot: true });
     } catch (e) {
       log.error(`AI 回复失败 @ ${key}：`, (e as Error).message);
       await this.reply(msg, "喵…我脑子卡住了，稍后再试试 (･_･)").catch(() => {});

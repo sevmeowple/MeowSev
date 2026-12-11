@@ -21,7 +21,13 @@ export interface AppConfig {
     backend: "yomi";
     timeout_secs: number;
     user_cooldown_secs: number;
+    /**
+     * 每轮附带给 AI 的最近聊天条数（含 bot 自己的回复，不含当前这条）。
+     * session_mode = "persistent" 时仍是「上次回复之后」的最多这么多条（不含 bot 自己）。
+     */
     history_lines: number;
+    /** per_turn（默认）：每轮先清空 yomi 会话，上下文只靠最近 history_lines 条；persistent：同一个群一直累积会话 */
+    session_mode: "per_turn" | "persistent";
     max_reply_chars: number;
     yomi: { bin: string; config: string; socket: string };
     /** 图片理解：被 AI 处理的消息里的图片会下载到 data_dir/images 并作为附件发给模型 */
@@ -97,7 +103,8 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
     backend: "yomi",
     timeout_secs: 120,
     user_cooldown_secs: 3,
-    history_lines: 12,
+    history_lines: 15,
+    session_mode: "per_turn",
     max_reply_chars: 1500,
     yomi: {
       bin: "~/.yomi-meowsev/bin/yomi",
@@ -169,6 +176,14 @@ export function validateConfig(cfg: AppConfig): string[] {
   }
   if (!Number.isInteger(cfg.storage.history_capacity) || cfg.storage.history_capacity < 1) {
     errors.push(`storage.history_capacity 需为正整数（当前: ${cfg.storage.history_capacity}）`);
+  }
+  if (!Number.isInteger(cfg.ai.history_lines) || cfg.ai.history_lines < 1) {
+    errors.push(`ai.history_lines 需为正整数（当前: ${cfg.ai.history_lines}）`);
+  } else if (Number.isInteger(cfg.storage.history_capacity) && cfg.ai.history_lines > cfg.storage.history_capacity) {
+    errors.push(`ai.history_lines（${cfg.ai.history_lines}）不能超过 storage.history_capacity（${cfg.storage.history_capacity}）`);
+  }
+  if (cfg.ai.session_mode !== "per_turn" && cfg.ai.session_mode !== "persistent") {
+    errors.push(`ai.session_mode 只能是 "per_turn" 或 "persistent"（当前: ${String(cfg.ai.session_mode)}）`);
   }
   if (!Number.isInteger(cfg.storage.log_retention_days) || cfg.storage.log_retention_days < 0) {
     errors.push(`storage.log_retention_days 需为非负整数，0 表示永久保留（当前: ${cfg.storage.log_retention_days}）`);

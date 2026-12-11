@@ -211,9 +211,28 @@ export class YomiBackend implements AiBackend {
     return next;
   }
 
+  /**
+   * 每轮无状态：拿到会话后先 clear_session（实测 0.13.9：清空全部消息，sessions/rules/<sid>.md 保留，
+   * 清完立刻可 send；对不存在的会话也不报错——所以先由 sessionFor 用 get_session 确认会话还在）。
+   * clear 失败就丢掉旧映射、新建一个会话，和 reset() 的兜底一致。规则每轮重写，群规则改动立刻生效。
+   */
+  private async freshSession(key: string, rules?: string): Promise<string> {
+    let sid = await this.sessionFor(key, rules);
+    try {
+      await this.rpc("clear_session", { session_id: sid });
+    } catch (e) {
+      log.warn(`clear_session 失败（${key} ${sid}），改为新建会话：`, (e as Error).message);
+      delete this.map[key];
+      this.saveMap();
+      sid = await this.sessionFor(key, rules);
+    }
+    if (rules) this.writeRules(sid, rules);
+    return sid;
+  }
+
   chat(turn: AiTurn, timeoutMs: number): Promise<string> {
     return this.serialize(turn.key, async () => {
-      const sid = await this.sessionFor(turn.key, turn.sessionRules);
+      const sid = turn.fresh ? await this.freshSession(turn.key, turn.sessionRules) : await this.sessionFor(turn.key, turn.sessionRules);
       const before = await this.rpc<YomiMessage[]>("list_messages", { session_id: sid });
       const count = before.length;
       await this.deliver(sid, turn);

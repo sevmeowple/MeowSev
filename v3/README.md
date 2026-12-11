@@ -44,7 +44,7 @@ QQ ⇄ LLBot（直连模式，Milky HTTP+WS，127.0.0.1:3010）
 
 | 功能 | 用法 | 说明 |
 | --- | --- | --- |
-| AI 聊天 | `喵喵 今天吃什么`、@喵喵、回复喵喵、私聊 | yomi 会话按群隔离，自动附带「上次回复之后」的群聊记录；可发表情包 `[meme:id]` |
+| AI 聊天 | `喵喵 今天吃什么`、@喵喵、回复喵喵、私聊 | yomi 会话按群隔离，默认每轮清空 yomi 会话、只附带最近 15 条群聊记录（含喵喵自己的回复），见 `ai.session_mode` / `ai.history_lines`；可发表情包 `[meme:id]` |
 | 看图 | `喵喵 这是什么[图片]`、回复一张图再 `喵喵 …`、只发 `喵喵`+图片 | 当前消息和被回复消息里的图片（最多 4 张，单张 ≤10MB，png/jpg/gif/webp）会下载后交给视觉模型；见 `[ai.images]`。动图只会看第一帧；下载失败时 AI 会被告知"有 N 张图没读到"，普通群聊里的图片不会下载 |
 | 看聊天合集 | 直接把合并转发发给喵喵（私聊）、`@喵喵` + 转发、回复一条转发再 `@喵喵 总结一下`、转发发完下一句 `@喵喵 看看上面那个聊天记录` | 触发 AI 时才通过 Milky `get_forwarded_messages` 取内容（普通群聊里的转发只登记、不请求）。支持嵌套，默认最多 3 层 / 50 条 / 5000 字 / 3 张图，超出会截断并告诉模型；读取失败（过期等）时模型只会看到预览并被要求别编造；见 `[ai.forward]` |
 | 帮助 | `喵喵 help [命令]` | 文字菜单 |
@@ -167,8 +167,10 @@ sqlite3 v3/data/meowsev.db 'select * from chat_history order by id desc limit 20
 
 ## 群聊历史（SQLite）
 
-- 「上次 AI 回复之后」群里说了什么，存在 `[storage].data_dir`（默认 `./data`）下的 SQLite 文件 `meowsev.db` 里（`bun:sqlite`，WAL 模式），
-  重启后不会丢。每个群/私聊最多保留 `storage.history_capacity`（默认 60）条，被叫到时取其中上次回复之后的最多 `ai.history_lines`（默认 12）条交给 AI。
+- 最近的群聊（含喵喵自己的回复）存在 `[storage].data_dir`（默认 `./data`）下的 SQLite 文件 `meowsev.db` 里（`bun:sqlite`，WAL 模式），
+  重启后不会丢。每个群/私聊最多保留 `storage.history_capacity`（默认 60）条，被叫到时取其中最近的 `ai.history_lines`（默认 15，不含当前这条）条交给 AI。
+  `ai.session_mode = "per_turn"`（默认）下每轮回复前还会 `clear_session` 清空该群的 yomi 会话（会话规则保留），所以上下文完全由这 N 条 + 当前消息决定，
+  更早的内容 AI 用 `meow_message_search` 自己翻；改成 `"persistent"` 则回到「同一个群累积同一个会话、只补上次回复之后的新消息」。
 - `喵喵 reset` 会删掉该会话的历史和游标。`data/` 已在 `.gitignore` 里，不会提交。
 
 ## 聊天记录搜索（meow_message_search）

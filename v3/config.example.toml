@@ -25,8 +25,13 @@ backend = "yomi"
 timeout_secs = 120
 # 同一个人两次 AI 请求之间的最小间隔（秒）
 user_cooldown_secs = 3
-# 每次发给 AI 时附带的最近群聊条数（不含 bot 自己）
-history_lines = 12
+# 会话模式：
+#   "per_turn"   （默认）每轮回复前先清空 yomi 会话，上下文只靠下面 history_lines 条最近聊天，
+#                人设/规则改动立刻生效，不会被几十轮前的旧回复带偏；需要更早的内容 AI 会用 meow_message_search 自己翻。
+#   "persistent" 每个群/私聊一直累积同一个 yomi 会话（只补「上次回复之后」的新消息）
+session_mode = "per_turn"
+# 每次发给 AI 的最近聊天条数（含 bot 自己的回复，不含当前这条；per_turn 下固定取最近 N 条）。需 <= storage.history_capacity
+history_lines = 15
 # 单条回复最大字数，超过会截断
 max_reply_chars = 1500
 

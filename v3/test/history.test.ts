@@ -158,7 +158,7 @@ describe("Router + SQLite 历史", () => {
       const ai = new FakeAi();
       const memes = () => new MemeStore("/nonexistent/memes.toml", "/nonexistent");
       const router = new Router({
-        config: testConfig({ ai: { user_cooldown_secs: 0 } }),
+        config: testConfig({ ai: { user_cooldown_secs: 0, session_mode: "persistent" } }),
         adapter: { send: async () => {}, selfId: () => "1" },
         commands: createCommands(memes),
         ai,

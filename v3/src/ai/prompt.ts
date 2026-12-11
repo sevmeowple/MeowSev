@@ -13,7 +13,7 @@ export function sanitize(s: string): string {
 
 /**
  * 组装一轮发给 yomi 的用户消息。yomi 会话本身保存长期上下文，
- * 这里只补上「上次回复之后群里聊了什么」+ 当前这条消息。
+ * 这里只补上「最近群里聊了什么」+ 当前这条消息。
  */
 export interface TurnImageInfo {
   /** 当前消息附带的图片数 */
@@ -76,7 +76,7 @@ export function buildTurnText(
 ): string {
   const parts: string[] = [];
   if (history.length) {
-    parts.push("<group_chat>（上次回复之后的群聊记录，仅供参考）");
+    parts.push("<group_chat>（最近的群聊记录，含你自己之前的回复，仅供参考）");
     for (const h of history) parts.push(`[${clock(h.time)}] ${sanitize(h.userName)}(${h.userId}): ${sanitize(h.text)}`);
     parts.push("</group_chat>");
   }
