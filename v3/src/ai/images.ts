@@ -83,32 +83,58 @@ async function fetchOnce(url: string, o: ImageFetchOptions, proxy?: string): Pro
   return readLimited(res, o.maxBytes);
 }
 
-/** 下载单张图片到 dir；失败返回 null（只记日志，不抛） */
-export async function downloadImage(url: string, o: ImageFetchOptions): Promise<DownloadedImage | null> {
-  if (!/^https?:\/\//i.test(url)) return null;
-  let data: Uint8Array | null = null;
+/**
+ * QQ 原图链接 → 缩略图链接；不是已验证支持缩略图的 QQ 原图链接则返回 null。
+ * 视觉模型不需要原图分辨率，缩略图小很多，在慢网络下不容易撞上超时。
+ * - multimedia.nt.qq.com.cn：spec=0 为原图，spec=720 为缩略图（实测 198 只有约 300px，640/1080 返回 400）
+ * - gchat.qpic.cn：路径末尾 /0 为原图，/720 为缩略图（实测 /198 约 300px，/400 仍返回原图）
+ */
+export function thumbnailCandidateUrl(url: string): string | null {
+  let u: URL;
   try {
-    data = await fetchOnce(url, o);
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const host = u.hostname.toLowerCase();
+  if (host === "multimedia.nt.qq.com.cn") {
+    if (u.searchParams.getAll("spec").length !== 1 || u.searchParams.get("spec") !== "0") return null;
+    // 只替换 spec 参数本身，避免 URL 序列化改动 rkey 等其它参数的编码
+    return url.replace(/([?&])spec=0(?=&|#|$)/, "$1spec=720");
+  }
+  if (host === "gchat.qpic.cn") {
+    if (!/\/0$/.test(u.pathname)) return null;
+    return url.replace(/\/0(?=[?#]|$)/, "/720");
+  }
+  return null;
+}
+
+type Attempt = { ok: true; data: Uint8Array | null } | { ok: false; reason: string };
+
+/** 直连下载；失败且配置了代理时再走代理 */
+async function fetchWithProxyRetry(url: string, o: ImageFetchOptions): Promise<Attempt> {
+  try {
+    return { ok: true, data: await fetchOnce(url, o) };
   } catch (e) {
-    if (o.proxy) {
-      try {
-        data = await fetchOnce(url, o, o.proxy);
-      } catch (e2) {
-        log.warn(`图片下载失败（直连：${(e as Error).message}；代理：${(e2 as Error).message}）`);
-        return null;
-      }
-    } else {
-      log.warn(`图片下载失败：${(e as Error).message}`);
-      return null;
+    if (!o.proxy) return { ok: false, reason: (e as Error).message };
+    try {
+      return { ok: true, data: await fetchOnce(url, o, o.proxy) };
+    } catch (e2) {
+      return { ok: false, reason: `（直连：${(e as Error).message}；代理：${(e2 as Error).message}）` };
     }
   }
+}
+
+/** 校验大小与真实格式并写入 dir；不合格返回 null */
+function saveImage(data: Uint8Array | null, url: string, o: ImageFetchOptions, quiet: boolean): DownloadedImage | null {
   if (!data || !data.length) {
-    log.warn(`图片超过 ${Math.round(o.maxBytes / 1024 / 1024)}MB 或为空，已跳过`);
+    if (!quiet) log.warn(`图片超过 ${Math.round(o.maxBytes / 1024 / 1024)}MB 或为空，已跳过`);
     return null;
   }
   const kind = sniffImage(data);
   if (!kind) {
-    log.warn("下载内容不是 png/jpeg/gif/webp，已跳过");
+    if (!quiet) log.warn("下载内容不是 png/jpeg/gif/webp，已跳过");
     return null;
   }
   mkdirSync(o.dir, { recursive: true });
@@ -116,6 +142,31 @@ export async function downloadImage(url: string, o: ImageFetchOptions): Promise<
   const file = path.join(o.dir, name);
   writeFileSync(file, data);
   return { path: file, mime: kind.mime, bytes: data.length };
+}
+
+/**
+ * 下载单张图片到 dir；失败返回 null（只记日志，不抛）。
+ * QQ 原图链接会先试缩略图，缩略图下载失败或内容不合格时自动回退原图链接。
+ */
+export async function downloadImage(url: string, o: ImageFetchOptions): Promise<DownloadedImage | null> {
+  if (!/^https?:\/\//i.test(url)) return null;
+  const thumb = thumbnailCandidateUrl(url);
+  if (thumb && thumb !== url) {
+    const t = await fetchWithProxyRetry(thumb, o);
+    if (t.ok) {
+      const img = saveImage(t.data, url, o, true);
+      if (img) return img;
+      log.info("QQ 缩略图内容不合格，回退原图");
+    } else {
+      log.info(`QQ 缩略图下载失败（${t.reason}），回退原图`);
+    }
+  }
+  const r = await fetchWithProxyRetry(url, o);
+  if (!r.ok) {
+    log.warn(`图片下载失败${o.proxy ? "" : "："}${r.reason}`);
+    return null;
+  }
+  return saveImage(r.data, url, o, false);
 }
 
 /** 去重并保持顺序 */

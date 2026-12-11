@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { cleanupImages, collectTurnImages, downloadImage, sniffImage, type ImageFetchOptions } from "../src/ai/images";
+import { cleanupImages, collectTurnImages, downloadImage, sniffImage, thumbnailCandidateUrl, type ImageFetchOptions } from "../src/ai/images";
 import { buildTurnText, imageNote } from "../src/ai/prompt";
 import { parseMilkyEvent } from "../src/adapter/milkyParse";
 import { YomiBackend, type Exec } from "../src/ai/yomi";
@@ -81,6 +81,104 @@ describe("downloadImage", () => {
     const img = await downloadImage("https://x/a", opts({ fetchImpl: f, proxy: "http://127.0.0.1:7890" }));
     expect(img?.mime).toBe("image/jpeg");
     expect(seen.map((s) => s.proxy)).toEqual([undefined, "http://127.0.0.1:7890"]);
+  });
+});
+
+describe("thumbnailCandidateUrl", () => {
+  const nt = "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=EhSBWe4G0TQW&spec=0&rkey=CAISMNp-JwRb7xzE";
+  test("NT 原图 spec=0 改成 spec=720，其它参数原样保留", () => {
+    expect(thumbnailCandidateUrl(nt)).toBe(nt.replace("spec=0", "spec=720"));
+    const first = "https://multimedia.nt.qq.com.cn/download?spec=0&appid=1407";
+    expect(thumbnailCandidateUrl(first)).toBe("https://multimedia.nt.qq.com.cn/download?spec=720&appid=1407");
+  });
+  test("已经不是 spec=0 的 NT 链接不改", () => {
+    expect(thumbnailCandidateUrl(nt.replace("spec=0", "spec=720"))).toBeNull();
+    expect(thumbnailCandidateUrl(nt.replace("spec=0", "spec=198"))).toBeNull();
+    expect(thumbnailCandidateUrl(nt.replace("&spec=0", ""))).toBeNull();
+  });
+  test("gchat.qpic.cn 末尾 /0 改成 /720，非 /0 不改", () => {
+    const g = "https://gchat.qpic.cn/gchatpic_new/1/2-3-ABC/0?term=255&is_origin=0";
+    expect(thumbnailCandidateUrl(g)).toBe("https://gchat.qpic.cn/gchatpic_new/1/2-3-ABC/720?term=255&is_origin=0");
+    expect(thumbnailCandidateUrl(g.replace("/0?", "/720?"))).toBeNull();
+  });
+  test("非 QQ 链接、伪造域名、非法 URL 不改", () => {
+    for (const u of [
+      "https://x/a?spec=0",
+      "https://multimedia.nt.qq.com.cn.evil.com/download?spec=0",
+      "https://example.com/gchat.qpic.cn/a/0",
+      "file:///multimedia.nt.qq.com.cn/a?spec=0",
+      "not a url",
+    ]) {
+      expect(thumbnailCandidateUrl(u)).toBeNull();
+    }
+  });
+});
+
+describe("downloadImage 缩略图优先", () => {
+  const nt = "https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=abc&spec=0&rkey=r";
+  const thumb = nt.replace("spec=0", "spec=720");
+  test("缩略图成功时只下载缩略图", async () => {
+    const seen: { url: string; proxy?: unknown }[] = [];
+    const o = opts({ fetchImpl: fakeFetch({ [thumb]: { body: JPG, type: "image/jpeg" }, [nt]: { body: PNG, type: "image/png" } }, seen) });
+    const img = await downloadImage(nt, o);
+    expect(img?.mime).toBe("image/jpeg");
+    expect(seen.map((s) => s.url)).toEqual([thumb]);
+  });
+  test("缩略图 HTTP 错误时回退原图", async () => {
+    const seen: { url: string; proxy?: unknown }[] = [];
+    const o = opts({ fetchImpl: fakeFetch({ [thumb]: { status: 400 }, [nt]: { body: PNG, type: "image/png" } }, seen) });
+    const img = await downloadImage(nt, o);
+    expect(img?.mime).toBe("image/png");
+    expect(seen.map((s) => s.url)).toEqual([thumb, nt]);
+  });
+  test("缩略图超时 / 网络错误时回退原图", async () => {
+    const seen: { url: string; proxy?: unknown }[] = [];
+    const o = opts({ fetchImpl: fakeFetch({ [nt]: { body: PNG, type: "image/png" } }, seen) });
+    const img = await downloadImage(nt, o);
+    expect(img?.mime).toBe("image/png");
+    expect(seen.map((s) => s.url)).toEqual([thumb, nt]);
+  });
+  test("缩略图返回非图片内容时回退原图", async () => {
+    const seen: { url: string; proxy?: unknown }[] = [];
+    const o = opts({
+      fetchImpl: fakeFetch({
+        [thumb]: { body: new TextEncoder().encode('{"retcode":-5503037}'), type: "application/json" },
+        [nt]: { body: PNG, type: "image/png" },
+      }, seen),
+    });
+    expect((await downloadImage(nt, o))?.mime).toBe("image/png");
+    expect(seen.map((s) => s.url)).toEqual([thumb, nt]);
+    const o2 = opts({ fetchImpl: fakeFetch({ [thumb]: { body: new TextEncoder().encode("junk"), type: "image/jpeg" }, [nt]: { body: PNG } }) });
+    expect((await downloadImage(nt, o2))?.mime).toBe("image/png");
+  });
+  test("缩略图失败后回退原图，原图仍保留代理重试", async () => {
+    const seen: { url: string; proxy?: unknown }[] = [];
+    const f = (async (input: any, init?: any) => {
+      const url = String(input);
+      seen.push({ url, proxy: init?.proxy });
+      if (url === thumb || !init?.proxy) throw new Error("timeout");
+      return new Response(new Blob([JPG as BlobPart]), { headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const img = await downloadImage(nt, opts({ fetchImpl: f, proxy: "http://127.0.0.1:7890" }));
+    expect(img?.mime).toBe("image/jpeg");
+    expect(seen).toEqual([
+      { url: thumb, proxy: undefined },
+      { url: thumb, proxy: "http://127.0.0.1:7890" },
+      { url: nt, proxy: undefined },
+      { url: nt, proxy: "http://127.0.0.1:7890" },
+    ]);
+  });
+  test("缩略图和原图都失败时返回 null", async () => {
+    const o = opts({ fetchImpl: fakeFetch({}) });
+    expect(await downloadImage(nt, o)).toBeNull();
+    expect(readdirSync(o.dir)).toHaveLength(0);
+  });
+  test("gchat 链接同样先试 /720", async () => {
+    const g = "https://gchat.qpic.cn/gchatpic_new/1/2-3-ABC/0?term=2";
+    const seen: { url: string; proxy?: unknown }[] = [];
+    const o = opts({ fetchImpl: fakeFetch({ [g.replace("/0?", "/720?")]: { body: PNG, type: "image/png" } }, seen) });
+    expect((await downloadImage(g, o))?.mime).toBe("image/png");
+    expect(seen.map((s) => s.url)).toEqual([g.replace("/0?", "/720?")]);
   });
 });
 
