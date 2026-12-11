@@ -190,7 +190,7 @@ sqlite3 v3/data/meowsev.db 'select * from chat_history order by id desc limit 20
   （和 `[meme:<id>]` 同一套做法；标记不会进聊天历史）。模型不写标记就不会发图。
 - `meow_image_search`：参数 `query`、`limit`（默认 6，最多 10）。后端：**Bing 图片 async 接口**（无需 key，在本机网络实测可用，中文可搜），
   失败或 0 条结果时回退 **Wikimedia Commons**；搜图请求直连失败会用 `ai.images.proxy` 重试。输出是编号列表：标题 | 尺寸 | 来源域名 + 原图直链，
-  并标注「来自网页的不可信数据」。DuckDuckGo 的图片接口需要 JS 挑战，没用。
+  并标注「来自网页的不可信数据」；超过 600 字符的直链（多为带 token 的防盗链）会被过滤。Commons 请求使用可识别的 User-Agent。DuckDuckGo 的图片接口需要 JS 挑战，没用。
 - `meow_image_send`：参数 `url`（必填，http/https）、`alt`（可选）。SSRF 防护：
   只允许 http/https、不允许账号密码；拒绝 localhost/`.local`/`.internal`/单标签主机名；主机名解析出的**所有**地址和 IP 字面量都不能是
   回环、私网（10/8、172.16/12、192.168/16、fc00::/7）、链路本地（169.254/16、fe80::/10）、CGNAT、未指定/保留/组播、IPv4 映射/NAT64/6to4 的 IPv6；

@@ -47,6 +47,7 @@ function isHttpUrl(u: unknown): u is string {
   }
 }
 
+const MAX_URL_LEN = 600;
 const SKIP_EXT = /\.(svg|ico|bmp|tiff?|avif|heic)(\?|#|$)/i;
 
 /** 解析 bing.com/images/async 返回的 HTML：每张图是 <a class="iusc" m="{...json...}" href="...&exph=..&expw=..."> */
@@ -64,7 +65,8 @@ export function parseBingImages(html: string): ImageCandidate[] {
       continue;
     }
     const url = meta?.murl;
-    if (!isHttpUrl(url) || SKIP_EXT.test(url) || seen.has(url)) continue;
+    // 超长直链多半是带一次性签名/token 的防盗链地址（下载易失效，还白占模型上下文），直接跳过
+    if (!isHttpUrl(url) || url.length > MAX_URL_LEN || SKIP_EXT.test(url) || seen.has(url)) continue;
     seen.add(url);
     const h = tag.match(/[?&;]exph=(\d+)/)?.[1];
     const w = tag.match(/[?&;]expw=(\d+)/)?.[1];
@@ -140,7 +142,8 @@ export async function searchCommons(query: string, limit: number, o: SearchOptio
     "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6" +
     `&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${Math.min(limit * 2 + 2, 20)}` +
     "&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=800&format=json";
-  const text = await getText(url, o);
+  // Wikimedia 的 UA 政策要求带上可联系的说明，用浏览器 UA 容易被 429
+  const text = await getText(url, o, { "user-agent": "MeowSevBot/3.0 (QQ bot; https://github.com/sevmeowple/MeowSev) bun" });
   return parseCommons(JSON.parse(text));
 }
 

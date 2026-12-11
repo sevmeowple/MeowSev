@@ -60,6 +60,11 @@ describe("parseBingImages", () => {
     expect(last.title).toBe("多余 空白 & 标题");
     expect(last.width).toBeUndefined();
   });
+  test("超长（带 token 的防盗链）直链被跳过", () => {
+    const long = "https://cdn.example.com/a.jpg?token=" + "x".repeat(700);
+    const tag = `<a class="iusc" m="{&quot;murl&quot;:&quot;${long}&quot;,&quot;t&quot;:&quot;long&quot;}" href="/x"></a><a class="iusc" m="{&quot;murl&quot;:&quot;https://ok.example.com/b.jpg&quot;,&quot;t&quot;:&quot;ok&quot;}" href="/x"></a>`;
+    expect(parseBingImages(tag).map((i) => i.url)).toEqual(["https://ok.example.com/b.jpg"]);
+  });
   test("空页面 → 空数组", () => expect(parseBingImages("<html></html>")).toEqual([]));
 });
 
@@ -110,6 +115,12 @@ describe("searchImages（假网络）", () => {
     expect(r.backend).toBe("commons");
     expect(r.items.length).toBe(2);
     expect(r.notes[0]).toContain("bing: HTTP 503");
+  });
+  test("Commons 请求带可识别的 User-Agent（避免 429）", async () => {
+    const uas: string[] = [];
+    await searchImages("tifa", 6, { fetchImpl: fetchOf((u, init) => { uas.push(`${u.includes("wikimedia") ? "commons" : "bing"}:${init?.headers?.["user-agent"]}`); return u.includes("bing.com") ? html("") : json(COMMONS); }) });
+    expect(uas[0]).toStartWith("bing:Mozilla/5.0");
+    expect(uas[1]).toStartWith("commons:MeowSevBot/");
   });
   test("Bing 0 条结果 → 回退 Commons", async () => {
     const r = await searchImages("tifa", 6, { fetchImpl: fetchOf((u) => (u.includes("bing.com") ? html("<html></html>") : json(COMMONS))) });
