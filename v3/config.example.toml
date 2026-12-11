@@ -71,7 +71,7 @@ model_id = "kimi-k2.6"
 api_key = "sk-REPLACE_ME"
 temperature = 1
 context_window = 131072
-allow_web_search = true                        # 是否允许 yomi 自带的 web_search 工具
+allow_web_search = true                        # 是否允许 yomi 自带的 web_search 工具（[search].enabled = true 时一律屏蔽，改用 meow_web_search）
 
 # 人设附加「记忆」段（原 main 分支 server/AI/index.ts 里的内容），按需修改
 [persona]
@@ -106,6 +106,21 @@ enabled = true
 every_n_messages = 500  # >= 1，按群计数，存在 SQLite 里，重启不归零
 window_size = 10        # 只看该群最近多少条（非机器人）消息
 timeout_secs = 20       # 单次模型调用超时
+
+[search]
+# meow_web_search：调用本机 SearXNG 的 JSON API（settings.yml 里 search.formats 要包含 json）。
+# 开启后会屏蔽 yomi 自带的 web_search（它只硬抓 DuckDuckGo Lite / Bing，经常空返回）。
+enabled = true
+searxng_url = "http://127.0.0.1:8888"
+timeout_secs = 10
+max_results = 8        # 默认返回条数（1~15）
+
+[search.reverse_image]
+# meow_reverse_image_search：以图搜图，只能搜群友本会话最近发来的图（按 [附带…] 里的 6 位编号引用）。
+# 后端：trace.moe（番剧截图）、SauceNAO 网页版（插画/动漫出处）、Yandex 识图（通用）；都不需要 key。
+enabled = true
+timeout_secs = 20      # 单个后端超时
+proxy = ""             # 访问这些后端用的 HTTP 代理，留空直连
 
 [admin]
 enabled = true

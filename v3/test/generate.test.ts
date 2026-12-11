@@ -33,7 +33,11 @@ describe("yomi 配置生成", () => {
     const re = new RegExp(doc.agent.tool_blocklist[0], "i");
     for (const t of ["shell", "read", "write", "edit", "glob", "grep", "agent", "cron", "skill", "post_message"]) expect(re.test(t)).toBe(true);
     for (const t of TOOL_SPECS) expect(re.test(t.name)).toBe(false);
-    expect(re.test("web_search")).toBe(false);
+    // 默认开着 meow_web_search（本机 SearXNG），内置 web_search 被屏蔽
+    expect(re.test("web_search")).toBe(true);
+    // 关掉 [search] 后按 allow_web_search 放行内置 web_search
+    const off = parse(renderYomiConfig(testConfig({ search: { enabled: false } }), { dataDir: "/d", workDir: "/w" }, "SP")) as any;
+    expect(new RegExp(off.agent.tool_blocklist[0], "i").test("web_search")).toBe(false);
   });
 
   test("关闭 web_search 时也屏蔽它", () => {

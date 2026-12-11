@@ -24,6 +24,8 @@ export interface TurnImageInfo {
   forwarded?: number;
   /** 想带但没带上的张数（下载失败 / 太大 / 超出上限） */
   skipped: number;
+  /** 附带图片的短编号（顺序同上：当前 → 被回复 → 转发），给 meow_reverse_image_search 用；空串表示没登记 */
+  refs?: string[];
 }
 
 export function imageNote(img?: TurnImageInfo): string {
@@ -35,6 +37,8 @@ export function imageNote(img?: TurnImageInfo): string {
   const order = parts.length > 1 ? "（按这个顺序附在本条消息后面）" : "（已附在本条消息后面）";
   let s = parts.length ? `[附带${parts.join("、")}${order}]` : "";
   if (img.skipped) s += `${s ? " " : ""}[另有 ${img.skipped} 张图片没能读取]`;
+  const refs = (img.refs ?? []).filter(Boolean);
+  if (refs.length) s += `${s ? " " : ""}[图片编号（按上面的顺序，以图搜图时填这个）：${refs.join("、")}]`;
   return s;
 }
 

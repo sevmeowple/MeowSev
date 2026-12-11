@@ -1,7 +1,7 @@
 import path from "node:path";
 import { stringify } from "smol-toml";
 import type { AppConfig } from "../config";
-import { TOOL_SPECS } from "./tools";
+import { enabledTools, TOOL_SPECS } from "./tools";
 
 /** yomi 内置工具（v0.13.9）。除 web_search 外全部禁用：群友不能让 AI 跑命令、读写文件、开子 agent */
 export const YOMI_BUILTIN_TOOLS = [
@@ -11,6 +11,14 @@ export const YOMI_BUILTIN_TOOLS = [
 
 export function blockedBuiltins(allowWebSearch: boolean): string[] {
   return YOMI_BUILTIN_TOOLS.filter((t) => !(allowWebSearch && t === "web_search"));
+}
+
+/**
+ * 是否放行 yomi 内置 web_search：开了 meow_web_search（本机 SearXNG）就一律屏蔽内置的，
+ * 免得模型在两个搜索工具之间摇摆、又撞上内置那个经常空返回的抓取。
+ */
+export function builtinWebSearchAllowed(cfg: AppConfig): boolean {
+  return cfg.ai.model.allow_web_search && !cfg.search.enabled;
 }
 
 /** tool_blocklist 是「不锚定、忽略大小写」的正则，这里写成完整匹配 */
@@ -25,9 +33,17 @@ export function memorySection(cfg: AppConfig): string {
   return lines.length ? `## 记忆\n${lines.join("\n")}` : "";
 }
 
+/**
+ * 输出规则里的条件段：{{#meow_xxx}}…{{/meow_xxx}} 只在该工具启用时保留（标记本身去掉）。
+ */
+export function applyToolBlocks(rules: string, enabled: Set<string>): string {
+  return rules.replace(/\{\{#([a-z0-9_]+)\}\}\n?([\s\S]*?)\{\{\/\1\}\}\n?/g, (_, name: string, body: string) => (enabled.has(name) ? body : ""));
+}
+
 export function buildSystemPrompt(cfg: AppConfig, persona: string, outputRules: string): string {
-  const allowWs = cfg.ai.model.allow_web_search;
-  const rules = outputRules.replace("{{web_search_hint}}", allowWs ? "和 web_search（联网搜索）" : "");
+  const allowWs = builtinWebSearchAllowed(cfg);
+  const enabled = new Set(enabledTools(cfg).map((t) => t.name));
+  const rules = applyToolBlocks(outputRules, enabled).replace("{{web_search_hint}}", allowWs ? "和 web_search（联网搜索）" : "");
   return [persona.trim(), memorySection(cfg), cfg.persona.extra?.trim(), rules.trim()].filter(Boolean).join("\n\n") + "\n";
 }
 
@@ -60,7 +76,7 @@ export function renderYomiConfig(cfg: AppConfig, paths: YomiPaths, systemPrompt:
       max_iterations: 8,
       enable_subagent: false,
       system_prompt: systemPrompt,
-      tool_blocklist: toolBlocklist(m.allow_web_search),
+      tool_blocklist: toolBlocklist(builtinWebSearchAllowed(cfg)),
     },
     features: {
       all: false,
@@ -82,7 +98,7 @@ export function renderYomiConfig(cfg: AppConfig, paths: YomiPaths, systemPrompt:
 }
 
 export function renderToolManifest(name: string) {
-  const t = TOOL_SPECS.find((x) => x.name === name)!;
+  const t = TOOL_SPECS.find((x) => x.name === name)!; // 未启用的工具 setup 不会调用到这里
   return JSON.stringify({ desc: t.desc, schema: t.schema, level: "safe", timeout_secs: t.timeout_secs ?? 30 }, null, 2) + "\n";
 }
 

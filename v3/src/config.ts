@@ -82,6 +82,23 @@ export interface AppConfig {
   };
   /** 群消息「贴表情」：每 N 条群消息让模型单次判断一次，只贴表情，绝不发文字 */
   reaction: { enabled: boolean; every_n_messages: number; window_size: number; timeout_secs: number };
+  /** 联网搜索：meow_web_search（本机 SearXNG）+ meow_reverse_image_search（以图搜图） */
+  search: {
+    /** 开启 meow_web_search；开启时会屏蔽 yomi 内置的 web_search（它硬抓 DuckDuckGo/Bing，经常空返回） */
+    enabled: boolean;
+    /** SearXNG 地址（需在 settings.yml 里开启 search.formats: json） */
+    searxng_url: string;
+    timeout_secs: number;
+    /** 默认返回条数（工具参数 limit 可调，最多 15） */
+    max_results: number;
+    reverse_image: {
+      enabled: boolean;
+      /** 单个后端（trace.moe / Yandex / SauceNAO）的超时 */
+      timeout_secs: number;
+      /** 访问以图搜图后端用的 HTTP 代理，留空直连 */
+      proxy: string;
+    };
+  };
   admin: { enabled: boolean; host: string; port: number };
   storage: { data_dir: string; history_capacity: number; log_retention_days: number };
   /** 配置文件所在目录，相对路径都以它为基准 */
@@ -132,6 +149,13 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
     use_browser: true,
   },
   reaction: { enabled: true, every_n_messages: 500, window_size: 10, timeout_secs: 20 },
+  search: {
+    enabled: true,
+    searxng_url: "http://127.0.0.1:8888",
+    timeout_secs: 10,
+    max_results: 8,
+    reverse_image: { enabled: true, timeout_secs: 20, proxy: "" },
+  },
   admin: { enabled: true, host: "127.0.0.1", port: 6041 },
   storage: { data_dir: "./data", history_capacity: 60, log_retention_days: 365 },
 };
@@ -200,6 +224,12 @@ export function validateConfig(cfg: AppConfig): string[] {
     if (!Number.isInteger(v) || v < (k === "max_images" ? 0 : 1)) errors.push(`ai.forward.${k} 需为${k === "max_images" ? "非负" : "正"}整数（当前: ${v}）`);
   }
   if (!(cfg.ai.forward.timeout_secs > 0)) errors.push(`ai.forward.timeout_secs 需为正数（当前: ${cfg.ai.forward.timeout_secs}）`);
+  if (cfg.search.enabled && !/^https?:\/\//.test(cfg.search.searxng_url)) errors.push("search.searxng_url 需以 http(s):// 开头");
+  if (!(cfg.search.timeout_secs > 0)) errors.push(`search.timeout_secs 需为正数（当前: ${cfg.search.timeout_secs}）`);
+  if (!Number.isInteger(cfg.search.max_results) || cfg.search.max_results < 1 || cfg.search.max_results > 15) {
+    errors.push(`search.max_results 需为 1~15 的整数（当前: ${cfg.search.max_results}）`);
+  }
+  if (!(cfg.search.reverse_image.timeout_secs > 0)) errors.push(`search.reverse_image.timeout_secs 需为正数（当前: ${cfg.search.reverse_image.timeout_secs}）`);
   if (!cfg.bot.command_prefixes.length) errors.push("bot.command_prefixes 不能为空");
   if (cfg.qq.adapter !== "milky") errors.push(`不支持的 qq.adapter: ${cfg.qq.adapter}`);
   if (!/^https?:\/\//.test(cfg.qq.milky.base_url)) errors.push("qq.milky.base_url 需以 http(s):// 开头");

@@ -17,6 +17,7 @@ import { cleanupImages, collectTurnImages } from "./ai/images";
 import { DEFAULT_FORWARD_LIMITS, ForwardReader } from "./ai/forward";
 import { ReactionService, ReactionStore } from "./ai/reaction";
 import { OUT_IMAGES_DIRNAME } from "./ai/outimages";
+import { IMAGE_REFS_FILE, ImageRefStore } from "./ai/imagerefs";
 
 export function createAdapter(cfg: AppConfig): ChatAdapter {
   // 以后要接 OneBot11 / QQ 官方 API，在这里加分支即可
@@ -77,6 +78,11 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
         }, forwarded);
       }
     : undefined;
+  // 以图搜图要按编号找回本轮图片：只在开启 meow_reverse_image_search 时登记
+  const imageRefs =
+    imgCfg.enabled && cfg.search.reverse_image.enabled
+      ? new ImageRefStore({ file: path.join(dataDir, IMAGE_REFS_FILE), imageDir, keepMs: imgCfg.keep_hours * 3600 * 1000 })
+      : undefined;
   const outImagesDir = path.join(dataDir, OUT_IMAGES_DIRNAME);
   const sweep = () => cleanupImages(outImagesDir, imgCfg.keep_hours * 3600 * 1000);
   sweep();
@@ -104,6 +110,7 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
     memes,
     outImagesDir,
     fetchImages,
+    imageRefs,
     forwardReader,
     renderCard: (ref) => renderLinkCard(ref, { shotsDir: path.join(dataDir, "shots"), useBrowser: cfg.features.use_browser }),
     history,

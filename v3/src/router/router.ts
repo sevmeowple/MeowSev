@@ -14,6 +14,7 @@ import type { ReactionService } from "../ai/reaction";
 import { ForwardReader, RecentForwards, mentionsRecentForward, type ForwardDigest, type ForwardItem } from "../ai/forward";
 import { extractImageMarkers, resolveOutImage } from "../ai/outimages";
 import { shouldRetryWithoutImages } from "../ai/errors";
+import type { ImageRefStore } from "../ai/imagerefs";
 
 const log = logger("router");
 
@@ -35,6 +36,8 @@ export interface RouterDeps {
   history?: ChatHistory;
   /** 群消息贴表情（只会贴表情、不发文字）；不传则关闭 */
   reaction?: ReactionService;
+  /** 给本轮附带的图片登记短编号（meow_reverse_image_search 用）；不传则不给编号 */
+  imageRefs?: Pick<ImageRefStore, "register">;
 }
 
 export type RouteDecision =
@@ -219,8 +222,16 @@ export class Router {
       }
     }
     const attached = imgs ? [...imgs.own, ...imgs.quoted, ...(imgs.forwarded ?? [])] : [];
+    let refs: string[] = [];
+    if (attached.length && this.deps.imageRefs) {
+      try {
+        refs = this.deps.imageRefs.register(key, attached);
+      } catch (e) {
+        log.warn("登记图片编号失败（不影响看图）：", (e as Error).message);
+      }
+    }
     const imgInfo = imgs
-      ? { own: imgs.own.length, quoted: imgs.quoted.length, forwarded: imgs.forwarded?.length ?? 0, skipped: imgs.skipped }
+      ? { own: imgs.own.length, quoted: imgs.quoted.length, forwarded: imgs.forwarded?.length ?? 0, skipped: imgs.skipped, refs }
       : undefined;
     const blocks = fwd?.blocks ?? [];
     const text = buildTurnText(msg, content, history, imgInfo, blocks);
@@ -242,7 +253,7 @@ export class Router {
         // 只有图片/视觉/载荷被拒才退回纯文字再试一次；超时、网络、5xx、限流直接失败，
         // 绝不剥图重试（否则模型会对着没图的第二轮说「没看到图」）
         log.warn("带图回复失败，改为不带图重试：", (e as Error).message);
-        const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0) }, blocks);
+        const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0), refs }, blocks);
         raw = await this.deps.ai.chat({ key, text: plain, sessionRules, fresh: perTurn }, cfg.ai.timeout_secs * 1000);
       }
       // 标记要在 stripMarkdown 之前拆掉（和表情包一样），否则可能被当成 Markdown 链接/强调处理
