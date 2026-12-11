@@ -38,7 +38,8 @@ max_per_turn = 4        # 每轮最多附带几张（当前消息优先，剩余
 max_mb = 10             # 单张上限
 timeout_secs = 15
 keep_hours = 6          # 临时文件保留多久
-proxy = ""              # 直连下载失败后重试用的 HTTP 代理，如 "http://127.0.0.1:7890"
+proxy = ""              # 直连下载失败后重试用的 HTTP 代理，如 "http://127.0.0.1:7890"（搜图 meow_image_search / 发图 meow_image_send 也用它）
+max_send_per_reply = 3  # AI 一条回复最多往群里发几张网络图片（meow_image_send 下载到 data_dir/out-images，keep_hours 后清理）
 
 [ai.yomi]
 bin = "~/.yomi-meowsev/bin/yomi"               # scripts/install-yomi.sh 安装的锁定版本；用 brew 版就写 "yomi"

@@ -42,13 +42,13 @@ describe("chat_log 迁移 / 回填", () => {
     ins.run(B, T0 + 9, "3", "丙", "别的群的拉面", 0);
     old.close();
 
-    let h = new ChatHistory({ dbPath: file });
+    let h = new ChatHistory({ dbPath: file, logRetentionDays: 0 });
     expect(h.ftsAvailable).toBe(true);
     expect(texts(h.search(A, { query: "拉面" }))).toEqual(["今天中午吃兰州拉面"]);
     h.close();
 
     // 再开一次不应重复回填
-    h = new ChatHistory({ dbPath: file });
+    h = new ChatHistory({ dbPath: file, logRetentionDays: 0 });
     expect(h.search(A, {}).total).toBe(2);
     h.push(A, { time: T0 + 20, userId: "1", userName: "甲", text: "新的一条拉面" });
     expect(h.search(A, { query: "拉面" }).total).toBe(2);

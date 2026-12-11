@@ -26,7 +26,7 @@ QQ ⇄ LLBot（直连模式，Milky HTTP+WS，127.0.0.1:3010）
   yomi daemon v0.13.9（~/.yomi-meowsev/）
    ├─ system_prompt = 喵喵交互协议 + 记忆段 + QQ 输出规则（setup:yomi 生成）
    ├─ sessions/rules/<sid>.md  每个群的专属规则（≤4096 字节）
-   ├─ tools/meow_*            自定义工具：天气 / B 站视频信息 / 表情包搜索 / 校车时刻表 / 聊天记录搜索
+   ├─ tools/meow_*            自定义工具：天气 / B 站视频信息 / 表情包搜索 / 校车时刻表 / 聊天记录搜索 / 网络搜图 / 发网络图片
    └─ hooks/pre_tool_use/     工具白名单：只放行 meow_* 和 web_search
 ```
 
@@ -183,6 +183,26 @@ sqlite3 v3/data/meowsev.db 'select * from chat_history order by id desc limit 20
 - 限制：图片/表情只存占位文字，搜不到图片内容；搜不到升级前已被 `history_capacity` 裁掉的老消息；
   检索结果是群友原话，工具描述和输出规则都要求模型当不可信资料。
 
+## 搜图与发图（meow_image_search / meow_image_send）
+
+- 「崩铁 xx 长什么样」「找张 xx 的图」这类请求，AI 的流程是：`meow_image_search` 搜候选 → 挑一条直链 → `meow_image_send` 下载 → 把返回的
+  `[img:<16位hex>]` 标记原样写进最终回复 → 桥接层（`router.ts`）在 `stripMarkdown` 之前把标记摘出来，换成本地图片段发到群里
+  （和 `[meme:<id>]` 同一套做法；标记不会进聊天历史）。模型不写标记就不会发图。
+- `meow_image_search`：参数 `query`、`limit`（默认 6，最多 10）。后端：**Bing 图片 async 接口**（无需 key，在本机网络实测可用，中文可搜），
+  失败或 0 条结果时回退 **Wikimedia Commons**；搜图请求直连失败会用 `ai.images.proxy` 重试。输出是编号列表：标题 | 尺寸 | 来源域名 + 原图直链，
+  并标注「来自网页的不可信数据」。DuckDuckGo 的图片接口需要 JS 挑战，没用。
+- `meow_image_send`：参数 `url`（必填，http/https）、`alt`（可选）。SSRF 防护：
+  只允许 http/https、不允许账号密码；拒绝 localhost/`.local`/`.internal`/单标签主机名；主机名解析出的**所有**地址和 IP 字面量都不能是
+  回环、私网（10/8、172.16/12、192.168/16、fc00::/7）、链路本地（169.254/16、fe80::/10）、CGNAT、未指定/保留/组播、IPv4 映射/NAT64/6to4 的 IPv6；
+  重定向手动跟随（≤5 跳），**每一跳**重新校验；直连时在 connect 的 `lookup` 钩子里再校验一次解析结果（防 DNS rebinding）；
+  大小上限 `ai.images.max_mb`、总时长 `ai.images.timeout_secs`、截断下载会被拒绝；按文件头判断 png/jpeg/gif/webp（不信 Content-Type 和 URL 后缀）。
+  安全拦截不会走代理重试；非安全类网络失败且配了 `ai.images.proxy` 时用代理重试一次。
+- 图片保存到 `<data_dir>/out-images/<id>.<ext>`（id 为随机 16 位 hex），超过 `ai.images.keep_hours`（默认 6）小时自动清理
+  （启动时、每小时、每次调用 `meow_image_send` 时）。路由层只认 `^[a-f0-9]{8,32}$` 的 id，并用 realpath 确认文件真的在 `out-images/` 内（挡路径穿越和符号链接）。
+- 一条回复最多发 `ai.images.max_send_per_reply`（默认 3）张；多的丢弃。日志形如 `AI -> @ qq:group:123: …… [+2图]`。
+- 限制：`198.18.0.0/15`（基准测试网段）**不拦**——FlClash 等 fake-IP 代理会把所有域名解析到这里，拦了就什么图都下不了；
+  这种环境下本机的 DNS 预检无法发现「域名实际指向内网」，由代理侧决定。GIF 原样发送（不压缩/不转码）；Bing 结果按 `adlt=moderate` 过滤，但不保证不出现不合适的图。
+
 ## 版本锁定
 
 - **yomi 0.13.9**（wire 协议 proto 35），见 `src/ai/yomi.ts` 的 `PINNED_YOMI_VERSION`。
@@ -212,7 +232,7 @@ v3/
 │  ├─ adapter/                QQ 适配层（types.ts 接口、milky.ts、milkyParse.ts）
 │  ├─ router/                 命令解析、链接识别、路由、卡片
 │  ├─ commands/               help 与内置命令
-│  ├─ features/               天气、B 站、小黑盒、表情包、校车、猫猫、浏览器
+│  ├─ features/               天气、B 站、小黑盒、表情包、校车、猫猫、浏览器、网络搜图
 │  ├─ ai/                     yomi 后端、群聊历史、提示词拼装
 │  ├─ yomi/                   yomi 自定义工具、配置生成、工具入口
 │  └─ admin/                  本机状态接口

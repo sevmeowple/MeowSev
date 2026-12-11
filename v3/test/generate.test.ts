@@ -60,6 +60,11 @@ describe("pre_tool_use 白名单 hook", () => {
     expect(run({ hook_event_name: "pre_tool_use", tool_name: "meow_weather", tool_input: { city: "合肥" } }).code).toBe(0);
     expect(run({ tool_name: "web_search", tool_input: {} }).code).toBe(0);
   });
+  test("放行全部已注册的 meow_* 工具（含搜图/发图）", () => {
+    for (const t of TOOL_SPECS) expect(run({ hook_event_name: "pre_tool_use", tool_name: t.name, tool_input: {} }).code).toBe(0);
+    expect(TOOL_SPECS.map((t) => t.name)).toEqual(expect.arrayContaining(["meow_image_search", "meow_image_send"]));
+    expect(run({ tool_name: "meow_image_send", tool_input: { url: "https://example.com/a.png" } }).code).toBe(0);
+  });
   test("否决 shell 等其他工具", () => {
     const r = run({ tool_name: "shell", tool_input: { command: "rm -rf /" } });
     expect(r.code).toBe(2);

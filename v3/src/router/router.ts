@@ -10,6 +10,7 @@ import { parseCommand } from "./parse";
 import { extractLinks, type LinkRef } from "./links";
 import { logger } from "../log";
 import type { MemeStore } from "../features/meme";
+import { extractImageMarkers, resolveOutImage } from "../ai/outimages";
 
 const log = logger("router");
 
@@ -23,6 +24,8 @@ export interface RouterDeps {
   now?: () => number;
   /** 取图（下载到临时目录）；不传则不带图。只在消息要交给 AI 时调用 */
   fetchImages?: (own: string[], quoted: string[]) => Promise<TurnImages>;
+  /** AI 发图（meow_image_send）的落盘目录 data_dir/out-images；不传则忽略 [img:…] 标记（标记仍会从文字里去掉） */
+  outImagesDir?: string;
   /** 群聊历史（默认纯内存 SQLite，应用装配时传入 data_dir/meowsev.db） */
   history?: ChatHistory;
 }
@@ -191,7 +194,9 @@ export class Router {
         const plain = buildTurnText(msg, content, history, { own: 0, quoted: 0, skipped: attached.length + (imgs?.skipped ?? 0) });
         raw = await this.deps.ai.chat({ key, text: plain }, cfg.ai.timeout_secs * 1000);
       }
-      const { text: replyText, memeIds } = extractMemeMarkers(raw);
+      // 标记要在 stripMarkdown 之前拆掉（和表情包一样），否则可能被当成 Markdown 链接/强调处理
+      const { text: noMeme, memeIds } = extractMemeMarkers(raw);
+      const { text: replyText, imageIds } = extractImageMarkers(noMeme);
       let out = stripMarkdown(replyText);
       if (out.length > cfg.ai.max_reply_chars) out = out.slice(0, cfg.ai.max_reply_chars) + "…";
       const segs: OutSegment[] = [];
@@ -203,12 +208,28 @@ export class Router {
           segs.push({ type: "image", file: store!.imagePath(meme), summary: meme.name });
         } catch {}
       }
+      let netImages = 0;
+      if (this.deps.outImagesDir) {
+        for (const id of imageIds) {
+          if (netImages >= Math.max(0, cfg.ai.images.max_send_per_reply)) {
+            log.warn(`AI 回复里的图片超过上限 ${cfg.ai.images.max_send_per_reply}，多余的已丢弃 @ ${key}`);
+            break;
+          }
+          const file = resolveOutImage(id, this.deps.outImagesDir);
+          if (!file) {
+            log.warn(`AI 回复里的图片标记无效或文件已过期：${id.slice(0, 40)} @ ${key}`);
+            continue;
+          }
+          segs.push({ type: "image", file, summary: "图片" });
+          netImages++;
+        }
+      }
       if (!segs.length) {
         log.warn(`AI 回复为空，未发送 @ ${key}`);
         return;
       }
       await this.reply(msg, segs);
-      log.info(`AI -> @ ${key}: ${out.slice(0, 60)}${out.length > 60 ? "…" : ""}${segs.some((s) => s.type === "image") ? " [+表情包]" : ""}`);
+      log.info(`AI -> @ ${key}: ${out.slice(0, 60)}${out.length > 60 ? "…" : ""}${meme?.allowAI && segs.some((s) => s.type === "image" && s.summary === meme.name) ? " [+表情包]" : ""}${netImages ? ` [+${netImages}图]` : ""}`);
       this.history.push(key, { time: Math.floor(now / 1000), userId: this.deps.adapter.selfId() ?? "bot", userName: cfg.bot.name, text: out, fromBot: true });
     } catch (e) {
       log.error(`AI 回复失败 @ ${key}：`, (e as Error).message);

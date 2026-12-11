@@ -14,6 +14,7 @@ import type { AiBackend } from "./ai/types";
 import { setBrowserEnabled } from "./features/browser";
 import { ChatHistory } from "./ai/history";
 import { cleanupImages, collectTurnImages } from "./ai/images";
+import { OUT_IMAGES_DIRNAME } from "./ai/outimages";
 
 export function createAdapter(cfg: AppConfig): ChatAdapter {
   // 以后要接 OneBot11 / QQ 官方 API，在这里加分支即可
@@ -74,12 +75,17 @@ export function createApp(cfg: AppConfig, adapter: ChatAdapter = createAdapter(c
         });
       }
     : undefined;
+  const outImagesDir = path.join(dataDir, OUT_IMAGES_DIRNAME);
+  const sweep = () => cleanupImages(outImagesDir, imgCfg.keep_hours * 3600 * 1000);
+  sweep();
+  setInterval(sweep, 3600 * 1000).unref?.();
   const router = new Router({
     config: cfg,
     adapter,
     commands: createCommands(memes),
     ai,
     memes,
+    outImagesDir,
     fetchImages,
     renderCard: (ref) => renderLinkCard(ref, { shotsDir: path.join(dataDir, "shots"), useBrowser: cfg.features.use_browser }),
     history,

@@ -34,6 +34,8 @@ export interface AppConfig {
       keep_hours: number;
       /** 直连下载失败后重试用的 HTTP 代理，留空不重试 */
       proxy: string;
+      /** AI 一条回复最多往群里发几张网络图片（meow_image_send 下载的） */
+      max_send_per_reply: number;
     };
     model: {
       provider: string;
@@ -87,7 +89,7 @@ export const DEFAULT_CONFIG: Omit<AppConfig, "baseDir"> = {
       config: "~/.yomi-meowsev/config.toml",
       socket: "unix://~/.yomi-meowsev/daemon.sock",
     },
-    images: { enabled: true, max_per_turn: 4, max_mb: 10, timeout_secs: 15, keep_hours: 6, proxy: "" },
+    images: { enabled: true, max_per_turn: 4, max_mb: 10, timeout_secs: 15, keep_hours: 6, proxy: "", max_send_per_reply: 3 },
     model: {
       provider: "openai",
       endpoint: "",
